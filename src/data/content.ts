@@ -1,4 +1,4 @@
-import type { SiteContent } from './types';
+import type { ResumeUiText, SiteContent } from './types';
 
 /**
  * 全站唯一内容数据源。
@@ -161,16 +161,61 @@ export const content: SiteContent = {
     phone: '15578826412',
     email: '2125799674@qq.com',
     githubUrl: 'https://github.com/lvlvl412',
-    pdfPath: '/罗镇雷-AI应用开发实习生-简历.pdf',
+    pdfPath: './罗镇雷-AI应用开发实习生-简历.pdf',
     pdfDownloadName: '罗镇雷-AI应用开发实习生-简历.pdf',
   },
 };
 
-/** 步骤 1 最小状态页使用的界面文案，统一收敛在内容源，避免文案散落。 */
-export const statusUiText = {
-  separator: ' · ',
-  loadedSuffix: '处分区读取正常',
-  detailOpen: '（',
-  detailClose: '）',
-  listSeparator: '、',
+/** 文字版简历页的全部界面文案，避免在渲染代码中硬编码中文。 */
+export const resumeUiText: ResumeUiText = {
+  sections: {
+    projects: '项目经历',
+  },
+  quickActions: {
+    jumpToContact: '跳至联系方式',
+    previewPdf: '在线预览 PDF',
+  },
+  introFields: {
+    targetRole: '目标岗位',
+    availability: '到岗时间',
+    preferredCities: '意向城市',
+    education: '教育背景',
+  },
+  educationFields: {
+    school: '学校',
+    major: '专业',
+    degree: '学历',
+    period: '时间',
+    englishLevel: '英语水平',
+    mainCourses: '主修课程',
+  },
+  projectFields: {
+    period: '时间',
+    role: '角色定位',
+    techTags: '技术栈',
+    summary: '概述',
+    highlights: '核心要点',
+    metrics: '量化指标',
+    openSource: '开源来源',
+    upstream: '原项目',
+    license: '许可证',
+  },
+  skills: {
+    groups: '技能分组',
+    methods: '如何管住 AI 不跑偏',
+  },
+  honors: {
+    level: '等级',
+    date: '时间',
+  },
+  contact: {
+    phone: '手机',
+    email: '邮箱',
+    github: 'GitHub',
+    reveal: '点击显示',
+    copy: '一键复制',
+    copied: '已复制',
+    previewPdf: '在线预览简历',
+    downloadPdf: '下载 PDF 简历',
+  },
 };

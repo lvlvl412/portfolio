@@ -199,6 +199,80 @@ export interface SectionPanelMap {
 export type SiteContent = SectionPanelMap;
 
 /* ------------------------------------------------------------------ */
+/* 文字版简历界面文案                                                  */
+/* ------------------------------------------------------------------ */
+
+/** 文字版简历页用到的全部界面文案，统一收口在 content.ts。 */
+export interface ResumeUiText {
+  /** 分区标题 */
+  sections: {
+    /** 项目经历分区标题 */
+    projects: string;
+  };
+  /** 顶部快捷操作 */
+  quickActions: {
+    /** 跳至联系方式 */
+    jumpToContact: string;
+    /** 在线预览 PDF */
+    previewPdf: string;
+  };
+  /** 顶部名片的字段标签 */
+  introFields: {
+    targetRole: string;
+    availability: string;
+    preferredCities: string;
+    education: string;
+  };
+  /** 教育背景的字段标签 */
+  educationFields: {
+    school: string;
+    major: string;
+    degree: string;
+    period: string;
+    englishLevel: string;
+    mainCourses: string;
+  };
+  /** 项目卡的字段标签 */
+  projectFields: {
+    period: string;
+    role: string;
+    techTags: string;
+    summary: string;
+    highlights: string;
+    metrics: string;
+    openSource: string;
+    upstream: string;
+    license: string;
+  };
+  /** 技能区的区块标签 */
+  skills: {
+    groups: string;
+    methods: string;
+  };
+  /** 荣誉区的字段标签 */
+  honors: {
+    level: string;
+    date: string;
+  };
+  /** 联系区的字段标签与按钮文案 */
+  contact: {
+    phone: string;
+    email: string;
+    github: string;
+    /** 点击显示 */
+    reveal: string;
+    /** 一键复制 */
+    copy: string;
+    /** 已复制 */
+    copied: string;
+    /** 在线预览简历 */
+    previewPdf: string;
+    /** 下载 PDF 简历 */
+    downloadPdf: string;
+  };
+}
+
+/* ------------------------------------------------------------------ */
 /* 布局数据结构                                                        */
 /* ------------------------------------------------------------------ */
 
