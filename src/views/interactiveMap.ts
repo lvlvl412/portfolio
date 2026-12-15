@@ -16,6 +16,7 @@ export interface InteractiveMapOptions {
 export interface InteractiveMapView {
   element: HTMLElement;
   setPaused: (paused: boolean) => void;
+  syncLayout: () => void;
   destroy: () => void;
 }
 
@@ -476,7 +477,7 @@ export function createInteractiveMapView(
   }
 
   function handleResize(): void {
-    if (destroyed) return;
+    if (destroyed || viewportEl.hidden) return;
     const nextMode = detectLayoutMode();
 
     // Only reset walk & position when actually switching between landscape and portrait.
@@ -513,6 +514,9 @@ export function createInteractiveMapView(
     setPaused(nextPaused: boolean): void {
       paused = nextPaused;
       applyPauseAttributes();
+    },
+    syncLayout(): void {
+      handleResize();
     },
     destroy(): void {
       destroyed = true;

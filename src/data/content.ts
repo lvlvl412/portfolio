@@ -1,4 +1,11 @@
-import type { MapUiText, PanelUiText, ResumeUiText, SiteContent } from './types';
+import type {
+  MapUiText,
+  OpeningUiText,
+  PanelUiText,
+  ResumeUiText,
+  SiteContent,
+  TopBarUiText,
+} from './types';
 
 /**
  * 全站唯一内容数据源。
@@ -229,4 +236,20 @@ export const mapUiText: MapUiText = {
 /** 像素风内容弹窗界面文案，避免在弹窗组件中硬编码中文。 */
 export const panelUiText: PanelUiText = {
   closeLabel: '关闭面板',
+};
+
+/** 开场欢迎层界面文案，避免在欢迎层组件中硬编码中文。 */
+export const openingUiText: OpeningUiText = {
+  dialogAriaLabel: '欢迎进入个人展示页',
+  hint: '点击地图建筑即可探索各板块，右上角随时可切换文字版或打开 PDF。',
+  enterInteractive: '进入互动场景',
+  viewTextResume: '直接看文字版简历',
+};
+
+/** 右上角常驻切换栏界面文案，避免在顶栏组件中硬编码中文。 */
+export const topBarUiText: TopBarUiText = {
+  navAriaLabel: '浏览模式与简历快捷栏',
+  toTextResume: '文字版简历',
+  toInteractiveMap: '返回互动场景',
+  pdfResume: 'PDF 简历',
 };

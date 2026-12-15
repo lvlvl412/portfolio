@@ -93,7 +93,7 @@ export function createTextResumeView(): HTMLElement {
   // Top name card
   const header = el('header', 'card resume-header');
   header.append(el('h1', 'resume-name', c.intro.name));
-  header.append(field(ui.introFields.targetRole, c.intro.targetRole, 'role-field'));
+  header.append(field(ui.introFields.targetRole, c.intro.targetRole, 'field role-field'));
   header.append(el('p', 'tagline', c.intro.tagline));
 
   const quick = el('div', 'quick-actions');
@@ -168,8 +168,8 @@ export function createTextResumeView(): HTMLElement {
     row.append(el('span', 'honor-name', honor.name));
     const meta = el('div', 'honor-meta');
     meta.append(
-      field(ui.honors.level, honor.level, 'honor-field'),
-      field(ui.honors.date, honor.date, 'honor-field'),
+      field(ui.honors.level, honor.level, 'field honor-field'),
+      field(ui.honors.date, honor.date, 'field honor-field'),
     );
     row.append(meta);
     honorList.append(row);

@@ -295,6 +295,34 @@ export interface PanelUiText {
 }
 
 /* ------------------------------------------------------------------ */
+/* 开场欢迎层与右上角常驻栏界面文案                                    */
+/* ------------------------------------------------------------------ */
+
+/** 开场欢迎层用到的界面文案，统一收口在 content.ts。 */
+export interface OpeningUiText {
+  /** 开场弹窗的无障碍标签 */
+  dialogAriaLabel: string;
+  /** 极简一行操作提示 */
+  hint: string;
+  /** 主按钮：进入互动场景 */
+  enterInteractive: string;
+  /** 次按钮：直接看文字版简历 */
+  viewTextResume: string;
+}
+
+/** 右上角常驻切换栏用到的界面文案，统一收口在 content.ts。 */
+export interface TopBarUiText {
+  /** 导航栏的无障碍标签 */
+  navAriaLabel: string;
+  /** 互动模式下切换至文字版简历的按钮文字 */
+  toTextResume: string;
+  /** 文字模式下返回互动场景的按钮文字 */
+  toInteractiveMap: string;
+  /** PDF 快捷入口按钮文字 */
+  pdfResume: string;
+}
+
+/* ------------------------------------------------------------------ */
 /* 布局数据结构                                                        */
 /* ------------------------------------------------------------------ */
 

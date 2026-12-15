@@ -10,6 +10,10 @@
   -webkit-user-select: none;
 }
 
+.map-viewport[hidden] {
+  display: none;
+}
+
 .map-viewport.is-paused .map-stage,
 .map-viewport.is-paused .map-labels {
   pointer-events: none;
