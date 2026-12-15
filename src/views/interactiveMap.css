@@ -396,43 +396,10 @@
   outline-offset: 2px;
 }
 
-/* Temporary Step 3 bottom arrival status bar */
-.map-status-bar {
-  position: fixed;
-  left: 50%;
-  bottom: max(10px, env(safe-area-inset-bottom));
-  z-index: 40;
-  transform: translateX(-50%);
-  max-width: calc(100vw - 24px);
-  padding: 7px 14px;
-  border: 2px solid #20262e;
-  border-radius: 8px;
-  background-color: rgba(24, 30, 38, 0.92);
-  color: #f6f8fa;
-  font-size: 13px;
-  line-height: 1.4;
-  text-align: center;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
-  pointer-events: none;
-  transition: background-color 140ms ease;
-}
-
-.map-status-bar.is-flash {
-  background-color: rgba(31, 111, 235, 0.95);
-}
-
 @media (max-width: 480px) {
   .map-label {
     transform: translate(-50%, calc(-100% - 4px));
     padding: 2px 7px;
     font-size: 12px;
-  }
-
-  .map-status-bar {
-    font-size: 12px;
-    padding: 6px 12px;
   }
 }

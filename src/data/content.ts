@@ -1,4 +1,4 @@
-import type { MapUiText, ResumeUiText, SiteContent } from './types';
+import type { MapUiText, PanelUiText, ResumeUiText, SiteContent } from './types';
 
 /**
  * 全站唯一内容数据源。
@@ -224,6 +224,9 @@ export const resumeUiText: ResumeUiText = {
 export const mapUiText: MapUiText = {
   mapAriaLabel: '像素互动地图',
   plazaAriaLabel: '返回中央广场',
-  statusHint: '点击任意建筑或招牌，让小工程师走过去看看',
-  arrivedPrefix: '已到达：',
+};
+
+/** 像素风内容弹窗界面文案，避免在弹窗组件中硬编码中文。 */
+export const panelUiText: PanelUiText = {
+  closeLabel: '关闭面板',
 };

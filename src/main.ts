@@ -1,6 +1,6 @@
 import './style.css';
-import { content, mapUiText } from './data/content';
 import type { BuildingId } from './data/types';
+import { createContentPanel } from './views/contentPanel';
 import { createInteractiveMapView } from './views/interactiveMap';
 
 const app = document.querySelector<HTMLElement>('#app');
@@ -8,38 +8,39 @@ if (!app) {
   throw new Error('Mount point #app not found');
 }
 
-const statusBar = document.createElement('div');
-statusBar.className = 'map-status-bar';
-statusBar.setAttribute('role', 'status');
-statusBar.setAttribute('aria-live', 'polite');
-statusBar.textContent = mapUiText.statusHint;
+/**
+ * Grace period before the map accepts input again. Closing happens on `click`,
+ * so no further event is queued, but keeping the map paused for a moment also
+ * blocks any late synthetic click from a touch sequence.
+ */
+const RESUME_DELAY_MS = 180;
 
-let flashTimer: number | null = null;
-let arriveCount = 0;
+let resumeTimer: number | null = null;
 
-function handleBuildingArrive(id: BuildingId): void {
-  const section = content[id];
-  arriveCount += 1;
-  statusBar.dataset.arrivedId = id;
-  statusBar.dataset.arriveCount = String(arriveCount);
-  statusBar.textContent = `${mapUiText.arrivedPrefix}${section.mapLabel} - ${section.title}`;
-
-  statusBar.classList.remove('is-flash');
-  void statusBar.offsetWidth;
-  statusBar.classList.add('is-flash');
-
-  if (flashTimer !== null) {
-    window.clearTimeout(flashTimer);
-  }
-  flashTimer = window.setTimeout(() => {
-    statusBar.classList.remove('is-flash');
-    flashTimer = null;
-  }, 240);
-}
+const panel = createContentPanel({
+  onClose: () => {
+    if (resumeTimer !== null) {
+      window.clearTimeout(resumeTimer);
+    }
+    resumeTimer = window.setTimeout(() => {
+      resumeTimer = null;
+      if (!panel.isOpen()) {
+        mapView.setPaused(false);
+      }
+    }, RESUME_DELAY_MS);
+  },
+});
 
 const mapView = createInteractiveMapView({
-  onBuildingArrive: handleBuildingArrive,
+  onBuildingArrive(id: BuildingId): void {
+    if (resumeTimer !== null) {
+      window.clearTimeout(resumeTimer);
+      resumeTimer = null;
+    }
+    mapView.setPaused(true);
+    panel.open(id);
+  },
 });
 
 app.textContent = '';
-app.append(mapView.element, statusBar);
+app.append(mapView.element);

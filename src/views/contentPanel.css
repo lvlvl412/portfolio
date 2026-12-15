@@ -1,0 +1,251 @@
+/*
+ * Pixel-shell content panel.
+ * The frame is stepped + hard-shadowed, but every piece of copy inside uses the
+ * system sans-serif stack so CJK body text stays crisp and readable.
+ * Everything is scoped under .cp-root so the text resume view is untouched.
+ */
+
+.cp-root {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  padding-top: max(20px, env(safe-area-inset-top));
+  padding-bottom: max(20px, env(safe-area-inset-bottom));
+  font-family: system-ui, -apple-system, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  font-size: 15.5px;
+  line-height: 1.68;
+  color: #24292f;
+}
+
+.cp-root[hidden] {
+  display: none;
+}
+
+.cp-backdrop {
+  position: absolute;
+  inset: 0;
+  background-color: rgba(16, 28, 18, 0.58);
+  touch-action: none;
+  cursor: pointer;
+}
+
+/* Carries the hard pixel shadow: drop-shadow respects the stepped clip-path of
+   .cp-frame / .cp-surface, while a box-shadow on the clipped element would not. */
+.cp-wrap {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 680px;
+  max-height: 82vh;
+  max-height: 82dvh;
+  filter: drop-shadow(6px 6px 0 rgba(14, 26, 16, 0.5));
+}
+
+.cp-frame {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 4px;
+  background-color: #20262e;
+  outline: none;
+  clip-path: polygon(
+    0 8px,
+    4px 8px,
+    4px 4px,
+    8px 4px,
+    8px 0,
+    calc(100% - 8px) 0,
+    calc(100% - 8px) 4px,
+    calc(100% - 4px) 4px,
+    calc(100% - 4px) 8px,
+    100% 8px,
+    100% calc(100% - 8px),
+    calc(100% - 4px) calc(100% - 8px),
+    calc(100% - 4px) calc(100% - 4px),
+    calc(100% - 8px) calc(100% - 4px),
+    calc(100% - 8px) 100%,
+    8px 100%,
+    8px calc(100% - 4px),
+    4px calc(100% - 4px),
+    4px calc(100% - 8px),
+    0 calc(100% - 8px)
+  );
+}
+
+.cp-surface {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background-color: #fdfaf2;
+  clip-path: polygon(
+    0 8px,
+    4px 8px,
+    4px 4px,
+    8px 4px,
+    8px 0,
+    calc(100% - 8px) 0,
+    calc(100% - 8px) 4px,
+    calc(100% - 4px) 4px,
+    calc(100% - 4px) 8px,
+    100% 8px,
+    100% calc(100% - 8px),
+    calc(100% - 4px) calc(100% - 8px),
+    calc(100% - 4px) calc(100% - 4px),
+    calc(100% - 8px) calc(100% - 4px),
+    calc(100% - 8px) 100%,
+    8px 100%,
+    8px calc(100% - 4px),
+    4px calc(100% - 4px),
+    4px calc(100% - 8px),
+    0 calc(100% - 8px)
+  );
+}
+
+.cp-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px 12px;
+  border-bottom: 4px solid #20262e;
+  background-color: #f3ecdb;
+}
+
+.cp-titles {
+  min-width: 0;
+}
+
+.cp-chip {
+  display: inline-block;
+  padding: 1px 8px;
+  border: 2px solid #20262e;
+  background-color: #fff3a1;
+  color: #1b222a;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.cp-title {
+  margin: 6px 0 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.cp-close {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  margin-left: auto;
+  padding: 0;
+  border: 2px solid #20262e;
+  background-color: #fffdf5;
+  box-shadow: 0 2px 0 #20262e;
+  color: #20262e;
+  font-family: inherit;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.cp-close:hover {
+  background-color: #fff3a1;
+}
+
+.cp-close:active {
+  transform: translateY(2px);
+  box-shadow: none;
+}
+
+.cp-close:focus-visible {
+  outline: 2px solid #1f6feb;
+  outline-offset: 2px;
+}
+
+.cp-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 16px 18px 20px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
+.cp-block {
+  min-width: 0;
+}
+
+.cp-name {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.cp-tagline {
+  margin: 8px 0 16px;
+  color: #57606a;
+}
+
+.cp-body .block-title:first-child {
+  margin-top: 0;
+}
+
+.cp-body .role-field {
+  margin-top: 6px;
+}
+
+.cp-body a {
+  color: #1f6feb;
+}
+
+/* The primary CTA is an <a>, so the `.cp-body a` rule above outranks
+   `.btn-primary` and painted its text in the same blue as its own background.
+   Re-assert white with a specificity that wins over `a`, `:link`, `:visited`,
+   `:hover`, `:active` and `:focus-visible`, so white-on-blue stays readable in
+   every state (the UA `:visited` colour is overridden because author rules
+   beat the user-agent origin). */
+.cp-root .cp-body a.btn-primary,
+.cp-root .cp-body a.btn-primary:link,
+.cp-root .cp-body a.btn-primary:visited,
+.cp-root .cp-body a.btn-primary:hover,
+.cp-root .cp-body a.btn-primary:active,
+.cp-root .cp-body a.btn-primary:focus-visible {
+  color: #ffffff;
+}
+
+@media (max-width: 600px) {
+  .cp-root {
+    padding: 12px;
+    padding-top: max(12px, env(safe-area-inset-top));
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+    font-size: 15px;
+    line-height: 1.65;
+  }
+
+  .cp-wrap {
+    width: min(93vw, 100%);
+    max-height: 84vh;
+    max-height: 84dvh;
+  }
+
+  .cp-header {
+    padding: 12px 12px 10px;
+  }
+
+  .cp-body {
+    padding: 14px 14px 18px;
+  }
+}

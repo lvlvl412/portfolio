@@ -189,6 +189,18 @@ a {
   color: #ffffff;
 }
 
+/* The primary CTA is an <a>, so a bare `a` or the UA `:visited` colour could
+   repaint its text in the same blue as its own background. Pin the text to
+   white for every link state; the doubled class keeps it above `.btn:hover`. */
+.btn.btn-primary,
+.btn.btn-primary:link,
+.btn.btn-primary:visited,
+.btn.btn-primary:hover,
+.btn.btn-primary:active,
+.btn.btn-primary:focus-visible {
+  color: #ffffff;
+}
+
 .meta-grid,
 .edu-grid {
   display: grid;

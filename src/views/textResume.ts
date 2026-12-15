@@ -1,7 +1,6 @@
 import { content, resumeUiText } from '../data/content';
 import type { ProjectPanel, ResumeUiText } from '../data/types';
-
-const COPIED_FEEDBACK_MS = 1600;
+import { createRevealRow } from '../utils/contactAction';
 
 /** Tiny typed element factory. All visible strings are passed in from the content source. */
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -27,68 +26,6 @@ function section(title: string, className = 'section'): HTMLElement {
   const sec = el('section', className);
   sec.append(el('h2', 'section-title', title));
   return sec;
-}
-
-/** Prefer the async Clipboard API, then fall back for embedded browsers (e.g. WeChat). */
-async function copyText(text: string): Promise<boolean> {
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fall through to the legacy path below.
-    }
-  }
-
-  const textarea = el('textarea');
-  textarea.value = text;
-  textarea.setAttribute('readonly', '');
-  textarea.style.position = 'fixed';
-  textarea.style.top = '-9999px';
-  textarea.style.left = '-9999px';
-  document.body.appendChild(textarea);
-  textarea.select();
-  textarea.setSelectionRange(0, text.length);
-
-  let copied = false;
-  try {
-    copied = document.execCommand('copy');
-  } catch {
-    copied = false;
-  }
-  textarea.remove();
-  return copied;
-}
-
-/** Contact row whose value enters the DOM only after an explicit reveal click. */
-function revealRow(label: string, value: string, ui: ResumeUiText): HTMLElement {
-  const row = el('div', 'contact-row');
-  row.append(el('span', 'field-label', label));
-
-  const actions = el('span', 'reveal-actions');
-  const revealBtn = el('button', 'btn btn-small', ui.contact.reveal);
-  revealBtn.type = 'button';
-  const copyBtn = el('button', 'btn btn-small btn-copy', ui.contact.copy);
-  copyBtn.type = 'button';
-  copyBtn.hidden = true;
-  actions.append(revealBtn, copyBtn);
-  row.append(actions);
-
-  revealBtn.addEventListener('click', () => {
-    row.insertBefore(el('span', 'contact-value', value), actions);
-    revealBtn.hidden = true;
-    copyBtn.hidden = false;
-  });
-
-  copyBtn.addEventListener('click', async () => {
-    if (!(await copyText(value))) return;
-    copyBtn.textContent = ui.contact.copied;
-    window.setTimeout(() => {
-      copyBtn.textContent = ui.contact.copy;
-    }, COPIED_FEEDBACK_MS);
-  });
-
-  return row;
 }
 
 /** Shared renderer for both project cards. */
@@ -245,8 +182,8 @@ export function createTextResumeView(): HTMLElement {
   contact.id = 'contact';
   const contactList = el('div', 'contact-list');
   contactList.append(
-    revealRow(ui.contact.phone, c.contact.phone, ui),
-    revealRow(ui.contact.email, c.contact.email, ui),
+    createRevealRow(ui.contact.phone, c.contact.phone, ui),
+    createRevealRow(ui.contact.email, c.contact.email, ui),
   );
 
   const githubRow = el('div', 'contact-row');
