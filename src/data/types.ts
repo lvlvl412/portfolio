@@ -273,6 +273,22 @@ export interface ResumeUiText {
 }
 
 /* ------------------------------------------------------------------ */
+/* 互动地图界面文案                                                    */
+/* ------------------------------------------------------------------ */
+
+/** 像素互动地图用到的界面文案（含步骤 3 临时到达提示），统一收口在 content.ts。 */
+export interface MapUiText {
+  /** 地图视口无障碍标签 */
+  mapAriaLabel: string;
+  /** 中央广场无障碍标签 */
+  plazaAriaLabel: string;
+  /** 临时状态栏默认引导文案 */
+  statusHint: string;
+  /** 临时状态栏到达前缀 */
+  arrivedPrefix: string;
+}
+
+/* ------------------------------------------------------------------ */
 /* 布局数据结构                                                        */
 /* ------------------------------------------------------------------ */
 
@@ -284,26 +300,28 @@ export interface Point {
   y: number;
 }
 
-/**
- * 单个建筑的逻辑占位与路径数据（不含任何文案）。
- *
- * 单位约定：
- * - gridX / gridY / gridWidth / gridHeight 的单位是 tile（1 tile = tileSize = 16 逻辑像素）；
- * - doorPoint 与 waypoints 的单位是逻辑像素 px。
- */
-export interface BuildingLayout {
+/** 逻辑网格矩形区域（单位：tile，1 tile = 16 逻辑像素）。 */
+export interface GridRect {
   /** 左上角列号（tile） */
   gridX: number;
   /** 左上角行号（tile） */
   gridY: number;
-  /** 建筑宽度（tile） */
+  /** 宽度（tile） */
   gridWidth: number;
-  /** 建筑高度（tile） */
+  /** 高度（tile） */
   gridHeight: number;
-  /** 门前停靠点（逻辑像素 px） */
+}
+
+/**
+ * 单个建筑的逻辑占位与停靠点数据（不含任何文案）。
+ *
+ * 单位约定：
+ * - gridX / gridY / gridWidth / gridHeight 的单位是 tile（1 tile = tileSize = 16 逻辑像素）；
+ * - doorPoint 的单位是逻辑像素 px。
+ */
+export interface BuildingLayout extends GridRect {
+  /** 门前停靠点（逻辑像素 px，必须位于可通行道路或广场格内） */
   doorPoint: Point;
-  /** 从中央广场或上一节点到达门前的预设路径点（逻辑像素 px） */
-  waypoints: Point[];
 }
 
 /** 一份布局配置（横版 / 竖版各一份）。 */
@@ -318,6 +336,10 @@ export interface LayoutConfig {
   gridHeight: number;
   /** 顶部安全区（px）：竖版预留 52，横版 0 或 16 */
   topSafeAreaPx: number;
+  /** 中央广场占位区域（tile），与 roads 共同构成唯一可通行区域 */
+  plaza: GridRect;
+  /** 道路网格区域列表（tile），与 plaza 共同构成唯一可通行区域 */
+  roads: GridRect[];
   /** 中央广场出生点，单位是逻辑像素 px（非百分比） */
   spawnPoint: Point;
   /** 按 BuildingId 映射的建筑布局，严禁写入任何文案 */
