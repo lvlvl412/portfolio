@@ -175,6 +175,7 @@ export const content: SiteContent = {
 
 /** 文字版简历页的全部界面文案，避免在渲染代码中硬编码中文。 */
 export const resumeUiText: ResumeUiText = {
+  pixelArtCredit: '像素美术素材：Sunnyside World by Daniel Diggle',
   sections: {
     projects: '项目经历',
   },

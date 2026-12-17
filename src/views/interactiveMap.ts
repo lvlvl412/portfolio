@@ -3,6 +3,7 @@ import { content, mapUiText } from '../data/content';
 import type { BuildingId, LayoutConfig, Point } from '../data/types';
 import { landscapeLayout } from '../layouts/landscape';
 import { portraitLayout } from '../layouts/portrait';
+import { createPixelImage, DECORATION_ART, DECORATIONS, LANDMARK_ART } from './mapArt';
 import {
   buildWalkableGrid,
   findShortestRoadPath,
@@ -47,9 +48,8 @@ const LAYOUTS: Record<LayoutMode, LayoutConfig> = {
   portrait: portraitLayout,
 };
 
-const CHAR_WIDTH = 16;
-const CHAR_HEIGHT = 24;
-const CHAR_HALF_WIDTH = CHAR_WIDTH / 2;
+const CHAR_FRAME_SIZE = 24;
+const CHAR_FEET_OFFSET_Y = 4;
 const WALK_SPEED_PX_PER_SEC = 200;
 const MIN_WALK_MS = 350;
 const MAX_WALK_MS = 1300;
@@ -98,27 +98,22 @@ export function createInteractiveMapView(
   const pathsEl = el('div', 'map-paths');
   pathsEl.setAttribute('aria-hidden', 'true');
 
+  const decorationsEl = el('div', 'map-decorations');
+  decorationsEl.setAttribute('aria-hidden', 'true');
+
   const plazaBtn = el('button', 'map-plaza');
   plazaBtn.type = 'button';
   plazaBtn.setAttribute('aria-label', mapUiText.plazaAriaLabel);
-  plazaBtn.append(el('span', 'map-plaza-core'));
 
   const characterEl = el('div', 'map-character');
   characterEl.setAttribute('aria-hidden', 'true');
-  const characterShadow = el('span', 'map-character-shadow');
   const characterFlip = el('div', 'map-character-flip');
-  const characterSprite = el('div', 'map-character-sprite');
-  characterSprite.append(
-    el('span', 'char-hat'),
-    el('span', 'char-head'),
-    el('span', 'char-eye'),
-    el('span', 'char-pack'),
-    el('span', 'char-body'),
-    el('span', 'char-leg-l'),
-    el('span', 'char-leg-r'),
+  characterEl.style.setProperty('--character-frame', `${CHAR_FRAME_SIZE}px`);
+  characterFlip.append(
+    el('span', 'map-character-sprite map-character-idle'),
+    el('span', 'map-character-sprite map-character-walk'),
   );
-  characterFlip.append(characterSprite);
-  characterEl.append(characterShadow, characterFlip);
+  characterEl.append(characterFlip);
 
   let currentMode: LayoutMode = detectLayoutMode();
   let currentLayout: LayoutConfig = LAYOUTS[currentMode];
@@ -137,10 +132,11 @@ export function createInteractiveMapView(
   const labelButtons = new Map<BuildingId, HTMLButtonElement>();
 
   function renderCharacter(): void {
-    const left = charPos.x - CHAR_HALF_WIDTH;
-    const top = charPos.y - CHAR_HEIGHT;
-    characterEl.style.transform = `translate3d(${left}px, ${top}px, 0)`;
-    characterEl.style.zIndex = String(10 + Math.round(charPos.y));
+    const feetY = charPos.y + CHAR_FEET_OFFSET_Y;
+    const left = charPos.x - CHAR_FRAME_SIZE / 2;
+    const top = feetY - CHAR_FRAME_SIZE;
+    characterEl.style.transform = `translate(${left}px, ${top}px)`;
+    characterEl.style.zIndex = String(10 + Math.round(feetY));
     characterFlip.style.transform = `scaleX(${facing})`;
     characterEl.dataset.x = String(Math.round(charPos.x));
     characterEl.dataset.y = String(Math.round(charPos.y));
@@ -420,16 +416,26 @@ export function createInteractiveMapView(
     const tile = layout.tileSize;
     renderRoads(layout);
 
+    decorationsEl.replaceChildren();
+    for (const [kind, x, y] of DECORATIONS[layout.mode]) {
+      const { file, width, height } = DECORATION_ART[kind];
+      const image = createPixelImage(file, width, height);
+      image.style.left = `${x}px`;
+      image.style.top = `${y}px`;
+      decorationsEl.append(image);
+    }
+
     plazaBtn.style.left = `${layout.plaza.gridX * tile}px`;
     plazaBtn.style.top = `${layout.plaza.gridY * tile}px`;
     plazaBtn.style.width = `${layout.plaza.gridWidth * tile}px`;
     plazaBtn.style.height = `${layout.plaza.gridHeight * tile}px`;
 
-    stageEl.append(pathsEl, plazaBtn);
+    stageEl.append(pathsEl, plazaBtn, decorationsEl);
 
     for (const id of BUILDING_IDS) {
       const b = layout.buildings[id];
       const info = content[id];
+      const art = LANDMARK_ART[id];
 
       const buildingBtn = el('button', `map-building map-building--${id}`);
       buildingBtn.type = 'button';
@@ -441,14 +447,9 @@ export function createInteractiveMapView(
       buildingBtn.style.height = `${b.gridHeight * tile}px`;
       buildingBtn.style.zIndex = String(10 + (b.gridY + b.gridHeight) * tile);
 
-      const roof = el('span', 'map-building-roof');
-      const body = el('span', 'map-building-body');
-      body.append(
-        el('span', 'map-building-window map-building-window--l'),
-        el('span', 'map-building-window map-building-window--r'),
-        el('span', 'map-building-door'),
-      );
-      buildingBtn.append(roof, body);
+      const image = createPixelImage(art.file, 64, art.height);
+      image.className = 'map-landmark';
+      buildingBtn.append(image);
 
       buildingBtn.addEventListener('click', () => handleBuildingSelect(id));
       buildingBtn.addEventListener('mouseenter', () => setHoverHighlight(id, true));
@@ -460,7 +461,8 @@ export function createInteractiveMapView(
       labelBtn.type = 'button';
       labelBtn.dataset.building = id;
       const leftPct = ((b.gridX + b.gridWidth / 2) / layout.gridWidth) * 100;
-      const topPct = (b.gridY / layout.gridHeight) * 100;
+      const artTop = (b.gridY + b.gridHeight) * tile - art.height + art.transparentTop;
+      const topPct = (artTop / (layout.gridHeight * tile)) * 100;
       labelBtn.style.left = `${leftPct}%`;
       labelBtn.style.top = `${topPct}%`;
 

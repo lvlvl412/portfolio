@@ -207,6 +207,7 @@ export function createTextResumeView(): HTMLElement {
   pdfActions.append(preview, download);
   contact.append(pdfActions);
   root.append(contact);
+  root.append(el('footer', 'resume-art-credit', ui.pixelArtCredit));
 
   return root;
 }

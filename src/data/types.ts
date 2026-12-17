@@ -204,6 +204,7 @@ export type SiteContent = SectionPanelMap;
 
 /** 文字版简历页用到的全部界面文案，统一收口在 content.ts。 */
 export interface ResumeUiText {
+  pixelArtCredit: string;
   /** 分区标题 */
   sections: {
     /** 项目经历分区标题 */

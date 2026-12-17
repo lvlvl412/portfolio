@@ -75,6 +75,13 @@ a {
   display: none;
 }
 
+.resume-art-credit {
+  margin-top: 24px;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+  text-align: center;
+}
+
 .card {
   background: var(--color-surface);
   border: 1px solid var(--color-line);
