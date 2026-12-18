@@ -122,42 +122,146 @@
   pointer-events: none;
 }
 
-.map-character-flip,
-.map-character-sprite {
+.map-character-flip {
   position: absolute;
   inset: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 .map-character-sprite {
-  background-position: 0 0;
-  background-repeat: no-repeat;
-}
-
-.map-character-idle {
-  --sheet-width: 216px;
-  background-image: url('/assets/pixel/char_idle.png');
-  animation: character-frames 1.15s steps(9) infinite;
-}
-
-.map-character-walk {
-  --sheet-width: 192px;
-  background-image: url('/assets/pixel/char_walk.png');
-  visibility: hidden;
-}
-
-.map-character.is-walking .map-character-idle {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
   visibility: hidden;
   animation: none;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+  pointer-events: none;
 }
 
-.map-character.is-walking .map-character-walk {
+.map-character[data-animation='idle'] .map-character-idle,
+.map-character[data-animation='walk'] .map-character-walk,
+.map-character[data-animation='wave'] .map-character-wave {
   visibility: visible;
-  animation: character-frames 0.6s steps(8) infinite;
+  animation: var(--character-animation);
+}
+
+.map-character-hit {
+  position: absolute;
+  left: 5px;
+  top: 6px;
+  width: 14px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.map-viewport.is-paused .map-character-hit,
+.map-character[data-animation='walk'] .map-character-hit {
+  pointer-events: none;
+  cursor: default;
 }
 
 @keyframes character-frames {
   to {
-    background-position-x: calc(-1 * var(--sheet-width));
+    transform: translateX(calc(-1 * var(--sheet-width)));
+  }
+}
+
+.map-pet {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--pet-frame);
+  height: var(--pet-frame);
+  pointer-events: none;
+}
+
+.map-pet[data-state='hidden'] {
+  visibility: hidden;
+}
+
+.map-pet-flip {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.map-pet-sprite {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  visibility: hidden;
+  animation: none;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+.map-pet[data-state='emerging'] .map-pet-emerge {
+  visibility: visible;
+  animation: pet-oneshot-3 var(--pet-duration) step-end 1 forwards;
+}
+
+.map-pet[data-state='idle'] .map-pet-idle {
+  visibility: visible;
+  animation: pet-frames var(--pet-duration) steps(var(--pet-frames)) infinite;
+}
+
+.map-pet[data-state='retreating'] .map-pet-retreat {
+  visibility: visible;
+  animation: pet-oneshot-3 var(--pet-duration) step-end 1 forwards;
+}
+
+.map-pet-hit {
+  position: absolute;
+  left: 1px;
+  top: 5px;
+  width: 14px;
+  height: 11px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  pointer-events: none;
+  cursor: default;
+}
+
+.map-pet[data-state='emerging'] .map-pet-hit,
+.map-pet[data-state='idle'] .map-pet-hit {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.map-viewport.is-paused .map-pet-hit {
+  pointer-events: none;
+  cursor: default;
+}
+
+@keyframes pet-frames {
+  to {
+    transform: translateX(calc(-1 * var(--sheet-width)));
+  }
+}
+
+@keyframes pet-oneshot-3 {
+  0% {
+    transform: translateX(0);
+  }
+  33.333% {
+    transform: translateX(calc(-1 * var(--pet-frame)));
+  }
+  66.666% {
+    transform: translateX(calc(-2 * var(--pet-frame)));
+  }
+  100% {
+    transform: translateX(calc(-2 * var(--pet-frame)));
   }
 }
 

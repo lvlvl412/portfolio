@@ -135,6 +135,7 @@ const opening = createOpeningOverlay({
   onEnterInteractive: () => {
     topBar.setMode('interactive');
     topBar.setVisible(true);
+    mapView.triggerEntranceWave();
     scheduleMapResume();
   },
   onSelectTextMode: () => {
