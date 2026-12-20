@@ -6,17 +6,27 @@ import { portraitLayout } from '../layouts/portrait';
 import {
   CHAR_FRAME_SIZE,
   CHAR_WAVE_DURATION_MS,
-  createCharacterSprite,
-  createPetSprite,
+  CHARACTER_ART,
   createPixelImage,
   DECORATION_ART,
   DECORATIONS,
   LANDMARK_ART,
   LANDMARK_PROP_ZONES,
+  PET_ART,
   PET_EMERGE_MS,
+  type PetArtState,
   PET_FRAME_SIZE,
   PET_RETREAT_MS,
 } from './mapArt';
+import { createGroundRenderer } from './mapGround';
+import {
+  createSpriteBank,
+  createSpritePlayback,
+  playSprite,
+  reorientSprite,
+  syncSprite,
+} from './spriteBank';
+import { clearFrameAnimation } from './spriteAnimation';
 import {
   buildWalkableGrid,
   findShortestRoadPath,
@@ -139,10 +149,6 @@ function computeWalkDuration(totalLength: number): number {
   return Math.round(Math.max(MIN_WALK_MS, Math.min(MAX_WALK_MS, rawMs)));
 }
 
-function preloadSprite(image: HTMLImageElement): Promise<boolean> {
-  return image.decode().then(() => true, () => true);
-}
-
 /** Create the dual-layer interactive pixel map view with grid road pathfinding. */
 export function createInteractiveMapView(
   options: InteractiveMapOptions,
@@ -153,10 +159,12 @@ export function createInteractiveMapView(
 
   const stageEl = el('div', 'map-stage');
   const labelsEl = el('div', 'map-labels');
-  viewportEl.append(stageEl, labelsEl);
 
-  const pathsEl = el('div', 'map-paths');
-  pathsEl.setAttribute('aria-hidden', 'true');
+  // 静态地表（草地 / 土路 / 广场）由独立 canvas 承担：
+  // 它挂在 viewport 下而不是被 transform: scale() 的 stage 里，
+  // 内部像素直接对齐设备像素，WebKit 不需要二次插值。
+  const ground = createGroundRenderer();
+  viewportEl.append(ground.element, stageEl, labelsEl);
 
   const decorationsEl = el('div', 'map-decorations');
   decorationsEl.setAttribute('aria-hidden', 'true');
@@ -171,17 +179,15 @@ export function createInteractiveMapView(
   characterEl.dataset.animation = 'idle';
   characterEl.style.setProperty('--character-frame', `${CHAR_FRAME_SIZE}px`);
 
-  const characterFlip = el('div', 'map-character-flip');
-  const idleSprite = createCharacterSprite('idle');
-  const walkSprite = createCharacterSprite('walk');
-  const waveSprite = createCharacterSprite('wave');
-  characterFlip.append(idleSprite, walkSprite, waveSprite);
+  // 逐帧 <img> 精灵组（普通 + 水平镜像），整棵子树不含任何 transform
+  const characterBank = createSpriteBank('character', CHARACTER_ART, CHAR_FRAME_SIZE);
+  const characterPlayback = createSpritePlayback();
 
   const characterHitBtn = el('button', 'map-character-hit');
   characterHitBtn.type = 'button';
   characterHitBtn.tabIndex = -1;
   characterHitBtn.setAttribute('aria-hidden', 'true');
-  characterEl.append(characterFlip, characterHitBtn);
+  characterEl.append(characterBank.rightRoot, characterBank.leftRoot, characterHitBtn);
 
   // Independent Python pet DOM (sibling of characterEl, never nested inside characterFlip)
   const petEl = el('div', 'map-pet');
@@ -189,26 +195,28 @@ export function createInteractiveMapView(
   petEl.dataset.state = 'hidden';
   petEl.style.setProperty('--pet-frame', `${PET_FRAME_SIZE}px`);
 
-  const petFlip = el('div', 'map-pet-flip');
-  const petEmergeSprite = createPetSprite('emerge');
-  const petIdleSprite = createPetSprite('idle');
-  const petRetreatSprite = createPetSprite('retreat');
-  petFlip.append(petEmergeSprite, petIdleSprite, petRetreatSprite);
+  const petBank = createSpriteBank('pet', PET_ART, PET_FRAME_SIZE);
+  const petPlayback = createSpritePlayback();
 
   const petHitBtn = el('button', 'map-pet-hit');
   petHitBtn.type = 'button';
   petHitBtn.tabIndex = -1;
   petHitBtn.setAttribute('aria-hidden', 'true');
-  petEl.append(petFlip, petHitBtn);
+  petEl.append(petBank.rightRoot, petBank.leftRoot, petHitBtn);
 
-  // Eagerly decode all 4 new PNG sprite sheets during first paint to guarantee zero flash.
-  const waveReady = preloadSprite(waveSprite);
-  const petAssetsReady = Promise.all([
-    preloadSprite(petEmergeSprite),
-    preloadSprite(petIdleSprite),
-    preloadSprite(petRetreatSprite),
-  ]).then(() => true);
-  void waveReady;
+  // 逐帧精灵在离屏 canvas 里切好并解码完成后才参与渲染，保证进图零闪白。
+  const waveReady = characterBank.ready.then(() => true);
+  const petAssetsReady = petBank.ready.then(() => true);
+
+  // 帧图解码完成后补一次播放，避免开场出现空白帧
+  void characterBank.ready.then(() => {
+    if (destroyed) return;
+    syncSprite(characterBank, characterPlayback, performance.now());
+  });
+  void petBank.ready.then(() => {
+    if (destroyed) return;
+    syncSprite(petBank, petPlayback, performance.now());
+  });
 
   const hoverPointerMedia = window.matchMedia('(hover: hover) and (pointer: fine)');
 
@@ -220,6 +228,8 @@ export function createInteractiveMapView(
 
   let charPos: Point = clonePoint(currentLayout.spawnPoint);
   let facing: FacingDir = 1;
+  /** 当前角色精灵朝向（与 facing 同步，用于切换镜像帧组）。 */
+  let characterOrientation: FacingDir = 1;
   let currentBuilding: BuildingId | null = null;
   let walkState: WalkState | null = null;
   let rafId: number | null = null;
@@ -238,6 +248,8 @@ export function createInteractiveMapView(
   let petPos: Point = { x: charPos.x + PET_OFFSET_X, y: charPos.y + CHAR_FEET_OFFSET_Y + PET_OFFSET_Y };
   let petFacing: FacingDir = 1;
   let petSide: FacingDir = 1;
+  /** 当前小蛇精灵朝向。 */
+  let petOrientation: FacingDir = 1;
   let petIdleTimer: number | null = null;
   let petPhaseTimer: number | null = null;
   let pendingPetSpawn = false;
@@ -251,15 +263,34 @@ export function createInteractiveMapView(
 
   function setCharacterAnimation(anim: CharacterAnimation): void {
     characterEl.dataset.animation = anim;
+    // 与原 CSS 行为一致：同名状态不重启动画（待机 / 招手循环不会被重置）
+    if (characterPlayback.state === anim && characterPlayback.frames.length > 0) {
+      return;
+    }
+    const definition = CHARACTER_ART[anim];
+    playSprite(
+      characterBank,
+      characterPlayback,
+      anim,
+      definition.durationMs,
+      true,
+      performance.now(),
+    );
   }
 
   function renderCharacter(): void {
     const feetY = getCharFeetY();
     const left = charPos.x - CHAR_FRAME_SIZE / 2;
     const top = feetY - CHAR_FRAME_SIZE;
-    characterEl.style.transform = `translate(${left}px, ${top}px)`;
+    // 用 left / top 定位：transform 会让 WebKit 把角色提升成独立合成层，
+    // 该层不含父级缩放比例，合成时被双线性放大导致像素发虚。
+    characterEl.style.left = `${left}px`;
+    characterEl.style.top = `${top}px`;
     characterEl.style.zIndex = String(10 + Math.round(feetY));
-    characterFlip.style.transform = `scaleX(${facing})`;
+    if (facing !== characterOrientation) {
+      characterOrientation = facing;
+      reorientSprite(characterBank, characterPlayback, facing, performance.now());
+    }
     characterEl.dataset.x = String(Math.round(charPos.x));
     characterEl.dataset.y = String(Math.round(charPos.y));
     characterEl.dataset.feetY = String(Math.round(feetY));
@@ -270,9 +301,14 @@ export function createInteractiveMapView(
     const feetY = petPos.y;
     const left = petPos.x - PET_FRAME_SIZE / 2;
     const top = feetY - PET_FRAME_SIZE;
-    petEl.style.transform = `translate(${left}px, ${top}px)`;
+    // 与角色一致：用 left / top 定位，避免合成层缩放模糊
+    petEl.style.left = `${left}px`;
+    petEl.style.top = `${top}px`;
     petEl.style.zIndex = String(10 + Math.round(feetY));
-    petFlip.style.transform = `scaleX(${petFacing})`;
+    if (petFacing !== petOrientation) {
+      petOrientation = petFacing;
+      reorientSprite(petBank, petPlayback, petFacing, performance.now());
+    }
     petEl.dataset.x = String(Math.round(petPos.x));
     petEl.dataset.y = String(Math.round(feetY));
     petEl.dataset.feetY = String(Math.round(feetY));
@@ -462,6 +498,27 @@ export function createInteractiveMapView(
   function setPetState(next: PetState): void {
     petState = next;
     petEl.dataset.state = next;
+
+    if (next === 'hidden') {
+      if (petPlayback.frames.length > 0) {
+        clearFrameAnimation(petPlayback.frames);
+        petPlayback.frames = [];
+      }
+      petPlayback.state = null;
+      return;
+    }
+
+    const artState: PetArtState =
+      next === 'emerging' ? 'emerge' : next === 'retreating' ? 'retreat' : 'idle';
+    const definition = PET_ART[artState];
+    playSprite(
+      petBank,
+      petPlayback,
+      artState,
+      definition.durationMs,
+      artState === 'idle',
+      performance.now(),
+    );
   }
 
   function resetPetImmediately(): void {
@@ -812,37 +869,6 @@ export function createInteractiveMapView(
   viewportEl.addEventListener('pointermove', handlePointerMove);
   viewportEl.addEventListener('pointerleave', handlePointerLeave);
 
-  /** Render road rectangles directly from `layout.roads` (single source of truth). */
-  function renderRoads(layout: LayoutConfig): void {
-    pathsEl.textContent = '';
-    const tile = layout.tileSize;
-    const curbs = el('div', 'map-road-curbs');
-    const fills = el('div', 'map-road-fills');
-
-    for (const road of layout.roads) {
-      const left = `${road.gridX * tile}px`;
-      const top = `${road.gridY * tile}px`;
-      const width = `${road.gridWidth * tile}px`;
-      const height = `${road.gridHeight * tile}px`;
-
-      const curb = el('span', 'map-road-curb');
-      curb.style.left = left;
-      curb.style.top = top;
-      curb.style.width = width;
-      curb.style.height = height;
-      curbs.append(curb);
-
-      const fill = el('span', 'map-road-fill');
-      fill.style.left = left;
-      fill.style.top = top;
-      fill.style.width = width;
-      fill.style.height = height;
-      fills.append(fill);
-    }
-
-    pathsEl.append(curbs, fills);
-  }
-
   function applyPauseAttributes(): void {
     viewportEl.classList.toggle('is-paused', paused);
     const tabIndex = paused ? -1 : 0;
@@ -893,6 +919,14 @@ export function createInteractiveMapView(
     labelsEl.style.top = `${top}px`;
     labelsEl.style.width = `${renderedW}px`;
     labelsEl.style.height = `${renderedH}px`;
+
+    // 地表 canvas 与舞台使用同一套矩形，保证路面 / 广场与建筑、装饰严丝合缝
+    ground.update(currentLayout, {
+      left,
+      top,
+      width: renderedW,
+      height: renderedH,
+    });
   }
 
   function rebuildSceneForLayout(layout: LayoutConfig): void {
@@ -903,7 +937,6 @@ export function createInteractiveMapView(
     labelButtons.clear();
 
     const tile = layout.tileSize;
-    renderRoads(layout);
 
     decorationsEl.replaceChildren();
     for (const [kind, x, y] of DECORATIONS[layout.mode]) {
@@ -919,7 +952,7 @@ export function createInteractiveMapView(
     plazaBtn.style.width = `${layout.plaza.gridWidth * tile}px`;
     plazaBtn.style.height = `${layout.plaza.gridHeight * tile}px`;
 
-    stageEl.append(pathsEl, plazaBtn, decorationsEl);
+    stageEl.append(plazaBtn, decorationsEl);
 
     for (const id of BUILDING_IDS) {
       const b = layout.buildings[id];
@@ -1001,6 +1034,7 @@ export function createInteractiveMapView(
   rebuildSceneForLayout(currentLayout);
   renderCharacter();
   renderPet();
+  setCharacterAnimation('idle');
 
   // Switching to text resume hides viewportEl: reset companion and idle cycle cleanly.
   const visibilityObserver = new MutationObserver(() => {
@@ -1090,6 +1124,7 @@ export function createInteractiveMapView(
       viewportEl.removeEventListener('pointerleave', handlePointerLeave);
       window.removeEventListener('resize', handleResize);
       window.visualViewport?.removeEventListener('resize', handleResize);
+      ground.destroy();
       viewportEl.remove();
     },
   };

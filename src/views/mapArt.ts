@@ -13,13 +13,13 @@ export const PET_EMERGE_MS = 330;
 export const PET_IDLE_MS = 1050;
 export const PET_RETREAT_MS = 300;
 
-const CHARACTER_ART = {
+export const CHARACTER_ART = {
   idle: { file: 'char_idle.png', frames: 9, durationMs: 1150 },
   walk: { file: 'char_walk.png', frames: 8, durationMs: 600 },
   wave: { file: 'char_wave.png', frames: 4, durationMs: CHAR_WAVE_FRAME_MS },
 } as const;
 
-const PET_ART = {
+export const PET_ART = {
   emerge: { file: 'pet_python_emerge.png', frames: 3, durationMs: PET_EMERGE_MS },
   idle: { file: 'pet_python_idle.png', frames: 6, durationMs: PET_IDLE_MS },
   retreat: { file: 'pet_python_retreat.png', frames: 3, durationMs: PET_RETREAT_MS },
@@ -28,28 +28,103 @@ const PET_ART = {
 export type CharacterArtState = keyof typeof CHARACTER_ART;
 export type PetArtState = keyof typeof PET_ART;
 
-export function createCharacterSprite(state: CharacterArtState): HTMLImageElement {
-  const { file, frames, durationMs } = CHARACTER_ART[state];
-  const sheetWidth = frames * CHAR_FRAME_SIZE;
-  const sprite = createPixelImage(file, sheetWidth, CHAR_FRAME_SIZE);
-  sprite.className = `map-character-sprite map-character-${state}`;
-  sprite.style.setProperty('--sheet-width', `${sheetWidth}px`);
-  sprite.style.setProperty(
-    '--character-animation',
-    `character-frames ${durationMs}ms steps(${frames}) infinite`,
-  );
-  return sprite;
+/** 一套逐帧精灵图：每一帧是独立的 <img>，另有水平镜像版本。 */
+export interface SpriteFrameSet {
+  /** 未镜像帧图。 */
+  frames: HTMLImageElement[];
+  /** 水平镜像帧图（用于朝左显示，避免 CSS transform 造成合成层模糊）。 */
+  mirrored: HTMLImageElement[];
 }
 
-export function createPetSprite(state: PetArtState): HTMLImageElement {
-  const { file, frames, durationMs } = PET_ART[state];
-  const sheetWidth = frames * PET_FRAME_SIZE;
-  const sprite = createPixelImage(file, sheetWidth, PET_FRAME_SIZE);
-  sprite.className = `map-pet-sprite map-pet-${state}`;
-  sprite.style.setProperty('--sheet-width', `${sheetWidth}px`);
-  sprite.style.setProperty('--pet-frames', String(frames));
-  sprite.style.setProperty('--pet-duration', `${durationMs}ms`);
-  return sprite;
+function loadSheetImage(file: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error(`Failed to load sprite sheet: ${file}`));
+    image.src = `${import.meta.env.BASE_URL}assets/pixel/${file}`;
+  });
+}
+
+function canvasToImage(
+  canvas: HTMLCanvasElement,
+  frameSize: number,
+): Promise<HTMLImageElement> {
+  const url = canvas.toDataURL('image/png');
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.alt = '';
+    image.draggable = false;
+    image.width = frameSize;
+    image.height = frameSize;
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('Failed to decode sprite frame'));
+    image.src = url;
+  });
+}
+
+/**
+ * 把一张精灵条切成逐帧独立的 <img>，并用离屏 canvas 预生成水平镜像版本。
+ *
+ * 离屏 canvas 全程 `imageSmoothingEnabled = false`，像素是 1:1 原样搬运，
+ * 不会引入任何插值；运行时也不需要任何 CSS transform。
+ */
+export async function createSpriteFrameSet(
+  file: string,
+  frameCount: number,
+  frameSize: number,
+): Promise<SpriteFrameSet> {
+  const sheet = await loadSheetImage(file);
+  const canvas = document.createElement('canvas');
+  canvas.width = frameSize;
+  canvas.height = frameSize;
+
+  const context = canvas.getContext('2d');
+  if (!context) {
+    throw new Error('2D canvas context is unavailable');
+  }
+
+  const frames: HTMLImageElement[] = [];
+  const mirrored: HTMLImageElement[] = [];
+
+  for (let index = 0; index < frameCount; index += 1) {
+    const sourceX = index * frameSize;
+
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.clearRect(0, 0, frameSize, frameSize);
+    context.imageSmoothingEnabled = false;
+    context.drawImage(
+      sheet,
+      sourceX,
+      0,
+      frameSize,
+      frameSize,
+      0,
+      0,
+      frameSize,
+      frameSize,
+    );
+    frames.push(await canvasToImage(canvas, frameSize));
+
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.clearRect(0, 0, frameSize, frameSize);
+    context.imageSmoothingEnabled = false;
+    context.translate(frameSize, 0);
+    context.scale(-1, 1);
+    context.drawImage(
+      sheet,
+      sourceX,
+      0,
+      frameSize,
+      frameSize,
+      0,
+      0,
+      frameSize,
+      frameSize,
+    );
+    mirrored.push(await canvasToImage(canvas, frameSize));
+  }
+
+  return { frames, mirrored };
 }
 
 // The label sits above the first visible row of each sprite.

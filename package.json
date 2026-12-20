@@ -7,9 +7,12 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "verify:pixels": "node scripts/verify-pixel-sharpness.mjs",
+    "verify:behavior": "node scripts/verify-map-behavior.mjs"
   },
   "devDependencies": {
+    "playwright": "^1.49.1",
     "typescript": "^5.7.2",
     "vite": "^6.0.5"
   }

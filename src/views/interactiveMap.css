@@ -8,6 +8,7 @@
   touch-action: manipulation;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .map-viewport[hidden] {
@@ -19,40 +20,29 @@
   pointer-events: none;
 }
 
+/*
+ * 静态地表 canvas：直接挂在 viewport 下，内部像素与设备像素 1:1 对应，
+ * 不参与 stage 的 transform: scale()，因此不会被 WebKit 二次插值糊化。
+ */
+.map-ground {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
+}
+
 .map-stage {
   position: absolute;
+  z-index: 1;
   transform-origin: top left;
   image-rendering: crisp-edges;
   image-rendering: pixelated;
-  background: #63c74d url('/assets/pixel/tile_grass.png') repeat;
-  background-size: 64px 64px;
-}
-
-.map-paths {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  pointer-events: none;
-}
-
-.map-road-curbs,
-.map-road-fills {
-  position: absolute;
-  inset: 0;
-}
-
-.map-road-curb,
-.map-road-fill {
-  position: absolute;
-}
-
-.map-road-curb {
-  outline: 1px solid rgba(76, 79, 40, 0.25);
-}
-
-.map-road-fill {
-  background: url('/assets/pixel/tile_road.png') repeat;
-  background-size: 16px 16px;
 }
 
 .map-plaza {
@@ -60,8 +50,8 @@
   z-index: 2;
   padding: 0;
   border: 0;
-  background: url('/assets/pixel/tile_plaza.png') repeat;
-  background-size: 16px 16px;
+  /* 广场贴图由 .map-ground canvas 绘制，这里只保留热区 */
+  background: transparent;
   cursor: pointer;
 }
 
@@ -83,6 +73,10 @@
 
 .map-decorations img {
   position: absolute;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
 }
 
 .map-building {
@@ -99,6 +93,10 @@
   left: 0;
   bottom: 0;
   pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
 }
 
 .map-building:focus-visible {
@@ -113,39 +111,50 @@
   filter: drop-shadow(0 0 1px #fffdf4) drop-shadow(0 0 1px #fffdf4);
 }
 
-.map-character {
+/*
+ * 角色 / 小蛇：逐帧 <img> 精灵组。
+ * 刻意不使用 transform（定位用 left/top，朝向用镜像帧组），
+ * 避免 WebKit 把带 transform 的元素提升成独立合成层后丢失父级栅格比例。
+ */
+.map-character,
+.map-pet {
   position: absolute;
   left: 0;
   top: 0;
-  width: var(--character-frame);
-  height: var(--character-frame);
+  width: var(--character-frame, var(--pet-frame));
+  height: var(--character-frame, var(--pet-frame));
   pointer-events: none;
 }
 
-.map-character-flip {
+.map-pet {
+  width: var(--pet-frame);
+  height: var(--pet-frame);
+}
+
+.map-pet[data-state='hidden'] {
+  visibility: hidden;
+}
+
+.map-sprite-set {
   position: absolute;
   inset: 0;
-  overflow: hidden;
   pointer-events: none;
 }
 
-.map-character-sprite {
+.map-sprite-frame {
   position: absolute;
-  top: 0;
   left: 0;
+  top: 0;
   max-width: none;
   visibility: hidden;
-  animation: none;
+  /* pixelated 必须放在最后，防止旧前缀覆盖它 */
   image-rendering: crisp-edges;
   image-rendering: pixelated;
   pointer-events: none;
-}
-
-.map-character[data-animation='idle'] .map-character-idle,
-.map-character[data-animation='walk'] .map-character-walk,
-.map-character[data-animation='wave'] .map-character-wave {
-  visibility: visible;
-  animation: var(--character-animation);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
 }
 
 .map-character-hit {
@@ -165,59 +174,6 @@
 .map-character[data-animation='walk'] .map-character-hit {
   pointer-events: none;
   cursor: default;
-}
-
-@keyframes character-frames {
-  to {
-    transform: translateX(calc(-1 * var(--sheet-width)));
-  }
-}
-
-.map-pet {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: var(--pet-frame);
-  height: var(--pet-frame);
-  pointer-events: none;
-}
-
-.map-pet[data-state='hidden'] {
-  visibility: hidden;
-}
-
-.map-pet-flip {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.map-pet-sprite {
-  position: absolute;
-  top: 0;
-  left: 0;
-  max-width: none;
-  visibility: hidden;
-  animation: none;
-  image-rendering: crisp-edges;
-  image-rendering: pixelated;
-  pointer-events: none;
-}
-
-.map-pet[data-state='emerging'] .map-pet-emerge {
-  visibility: visible;
-  animation: pet-oneshot-3 var(--pet-duration) step-end 1 forwards;
-}
-
-.map-pet[data-state='idle'] .map-pet-idle {
-  visibility: visible;
-  animation: pet-frames var(--pet-duration) steps(var(--pet-frames)) infinite;
-}
-
-.map-pet[data-state='retreating'] .map-pet-retreat {
-  visibility: visible;
-  animation: pet-oneshot-3 var(--pet-duration) step-end 1 forwards;
 }
 
 .map-pet-hit {
@@ -242,27 +198,6 @@
 .map-viewport.is-paused .map-pet-hit {
   pointer-events: none;
   cursor: default;
-}
-
-@keyframes pet-frames {
-  to {
-    transform: translateX(calc(-1 * var(--sheet-width)));
-  }
-}
-
-@keyframes pet-oneshot-3 {
-  0% {
-    transform: translateX(0);
-  }
-  33.333% {
-    transform: translateX(calc(-1 * var(--pet-frame)));
-  }
-  66.666% {
-    transform: translateX(calc(-2 * var(--pet-frame)));
-  }
-  100% {
-    transform: translateX(calc(-2 * var(--pet-frame)));
-  }
 }
 
 /* Native text label overlay: rendered outside transform: scale() for sharp CJK text */
