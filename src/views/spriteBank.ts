@@ -1,103 +1,185 @@
-import { createSpriteFrameSet } from './mapArt';
-import {
-  applyFrameAnimation,
-  clearFrameAnimation,
-  ensureFrameKeyframes,
-} from './spriteAnimation';
+import { frameIndexAt } from './spriteAnimation';
 
 export interface SpriteArtDefinition {
   /** 精灵条文件名（public/assets/pixel 下）。 */
   file: string;
   /** 帧数。 */
   frames: number;
-  /** 单帧时长（毫秒）。 */
+  /** 单帧动画总时长（毫秒）。 */
   durationMs: number;
 }
 
+/** 水平同色像素扫描段。透明像素（alpha === 0）不会进入此数组。 */
+export interface PixelSpan {
+  x: number;
+  y: number;
+  len: number;
+  rgba: string;
+}
+
+export interface CompiledFrame {
+  spans: PixelSpan[];
+}
+
 /**
- * 一套精灵资源：每个状态拆成逐帧独立的 <img>，并额外预生成水平镜像版本。
- *
- * 朝向切换靠“换用镜像的那一组 <img>”实现，而不是 CSS transform，
- * 这样角色 / 小蛇的整棵 DOM 子树里没有任何 transform，
- * 不会被 WebKit 提升成丢失父级栅格比例的合成层。
+ * 一套精灵资源：每帧预编译为扫描段，并额外生成水平镜像版本。
+ * 运行时不再创建逐帧 <img>，也不注入 CSS 关键帧。
  */
 export interface SpriteBank {
-  /** 关键帧名前缀（角色 / 小蛇各自独立）。 */
-  prefix: string;
-  /** 未镜像帧组容器。 */
-  rightRoot: HTMLElement;
-  /** 水平镜像帧组容器。 */
-  leftRoot: HTMLElement;
-  /** 各状态未镜像帧图。 */
-  frames: Record<string, HTMLImageElement[]>;
-  /** 各状态镜像帧图。 */
-  mirrored: Record<string, HTMLImageElement[]>;
-  /** 全部帧图解码完成。 */
+  frames: Record<string, CompiledFrame[]>;
+  mirrored: Record<string, CompiledFrame[]>;
   ready: Promise<void>;
 }
 
+function assetUrl(file: string): string {
+  return `${import.meta.env.BASE_URL}assets/pixel/${file}`;
+}
+
+function loadSheetImage(file: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error(`Failed to load sprite sheet: ${file}`));
+    image.src = assetUrl(file);
+  });
+}
+
+function rgbaOf(r: number, g: number, b: number, a: number): string {
+  if (a === 255) return `rgb(${r},${g},${b})`;
+  return `rgba(${r},${g},${b},${a / 255})`;
+}
+
+/** 把一帧 ImageData 编译为水平同色扫描段；跳过全透明像素，保留半透明投影。 */
+export function compileFrameSpans(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  mirrored: boolean,
+): PixelSpan[] {
+  const spans: PixelSpan[] = [];
+
+  for (let y = 0; y < height; y += 1) {
+    let x = 0;
+    while (x < width) {
+      const srcX = mirrored ? width - 1 - x : x;
+      const offset = (y * width + srcX) * 4;
+      const alpha = data[offset + 3];
+      if (alpha === 0) {
+        x += 1;
+        continue;
+      }
+
+      const red = data[offset];
+      const green = data[offset + 1];
+      const blue = data[offset + 2];
+      const start = x;
+      x += 1;
+
+      while (x < width) {
+        const nextSrcX = mirrored ? width - 1 - x : x;
+        const next = (y * width + nextSrcX) * 4;
+        if (
+          data[next + 3] !== alpha ||
+          data[next] !== red ||
+          data[next + 1] !== green ||
+          data[next + 2] !== blue
+        ) {
+          break;
+        }
+        x += 1;
+      }
+
+      spans.push({
+        x: start,
+        y,
+        len: x - start,
+        rgba: rgbaOf(red, green, blue, alpha),
+      });
+    }
+  }
+
+  return spans;
+}
+
+async function compileSheet(
+  file: string,
+  frameCount: number,
+  frameSize: number,
+): Promise<{ frames: CompiledFrame[]; mirrored: CompiledFrame[] }> {
+  const sheet = await loadSheetImage(file);
+  const canvas = document.createElement('canvas');
+  canvas.width = frameSize;
+  canvas.height = frameSize;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context) {
+    throw new Error('2D canvas context is unavailable');
+  }
+
+  const frames: CompiledFrame[] = [];
+  const mirrored: CompiledFrame[] = [];
+
+  for (let index = 0; index < frameCount; index += 1) {
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.clearRect(0, 0, frameSize, frameSize);
+    context.imageSmoothingEnabled = false;
+    // 原生尺寸 1:1 切帧，不放大。
+    context.drawImage(
+      sheet,
+      index * frameSize,
+      0,
+      frameSize,
+      frameSize,
+      0,
+      0,
+      frameSize,
+      frameSize,
+    );
+    const imageData = context.getImageData(0, 0, frameSize, frameSize);
+    frames.push({
+      spans: compileFrameSpans(imageData.data, frameSize, frameSize, false),
+    });
+    mirrored.push({
+      spans: compileFrameSpans(imageData.data, frameSize, frameSize, true),
+    });
+  }
+
+  return { frames, mirrored };
+}
+
 export function createSpriteBank(
-  prefix: string,
-  art: Record<string, SpriteArtDefinition>,
+  art: { readonly [state: string]: SpriteArtDefinition },
   frameSize: number,
 ): SpriteBank {
-  const rightRoot = document.createElement('div');
-  rightRoot.className = 'map-sprite-set';
-  const leftRoot = document.createElement('div');
-  leftRoot.className = 'map-sprite-set';
 
-  const frames: Record<string, HTMLImageElement[]> = {};
-  const mirrored: Record<string, HTMLImageElement[]> = {};
+  const frames: Record<string, CompiledFrame[]> = {};
+  const mirrored: Record<string, CompiledFrame[]> = {};
 
   const ready = (async () => {
     await Promise.all(
       Object.keys(art).map(async (state) => {
         const definition = art[state];
-        ensureFrameKeyframes(`${prefix}-${state}`, definition.frames);
-
-        const set = await createSpriteFrameSet(
+        const compiled = await compileSheet(
           definition.file,
           definition.frames,
           frameSize,
         );
-
-        const stateFrames: HTMLImageElement[] = [];
-        const stateMirrored: HTMLImageElement[] = [];
-
-        for (const image of set.frames) {
-          image.className = 'map-sprite-frame';
-          rightRoot.append(image);
-          stateFrames.push(image);
-        }
-        for (const image of set.mirrored) {
-          image.className = 'map-sprite-frame';
-          leftRoot.append(image);
-          stateMirrored.push(image);
-        }
-
-        frames[state] = stateFrames;
-        mirrored[state] = stateMirrored;
+        frames[state] = compiled.frames;
+        mirrored[state] = compiled.mirrored;
       }),
     );
   })();
 
-  return { prefix, rightRoot, leftRoot, frames, mirrored, ready };
+  return { frames, mirrored, ready };
 }
 
 /** 当前正在播放的一套帧动画。 */
 export interface SpritePlayback {
-  /** 当前状态名（null 表示未开始）。 */
   state: string | null;
-  /** 朝向：1 为未镜像，-1 为水平镜像。 */
   orientation: 1 | -1;
-  /** 本次动画的逻辑起点（performance.now 毫秒）。 */
   startedAt: number;
-  /** 当前套着动画的帧图。 */
-  frames: HTMLImageElement[];
-  /** 单帧动画时长。 */
   durationMs: number;
-  /** 是否循环播放。 */
   looping: boolean;
+  frameCount: number;
 }
 
 export function createSpritePlayback(): SpritePlayback {
@@ -105,87 +187,57 @@ export function createSpritePlayback(): SpritePlayback {
     state: null,
     orientation: 1,
     startedAt: 0,
-    frames: [],
     durationMs: 0,
     looping: true,
+    frameCount: 0,
   };
 }
 
-/** 依据已播放时长算出负延迟，让重新套用动画时相位保持连续。 */
-function phaseDelay(playback: SpritePlayback, now: number): number {
-  const elapsed = now - playback.startedAt;
-  if (playback.looping) {
-    return -(elapsed % playback.durationMs);
-  }
-  return -Math.min(elapsed, playback.durationMs);
-}
-
-/** 切换到某个状态并从头播放该状态的帧动画。 */
 export function playSprite(
-  bank: SpriteBank,
   playback: SpritePlayback,
   state: string,
+  frameCount: number,
   durationMs: number,
   looping: boolean,
   now: number,
 ): void {
-  if (playback.frames.length > 0) {
-    clearFrameAnimation(playback.frames);
-    playback.frames = [];
-  }
-
   playback.state = state;
   playback.startedAt = now;
   playback.durationMs = durationMs;
   playback.looping = looping;
-
-  syncSprite(bank, playback, now);
+  playback.frameCount = frameCount;
 }
 
-/**
- * 只换朝向（换用镜像 / 未镜像帧组），并用负延迟保持动画相位连续，
- * 因此转身不会让走路 / 待机动画跳回第一帧。
- */
+/** 只换朝向，保持 startedAt，转身时相位连续。 */
 export function reorientSprite(
-  bank: SpriteBank,
   playback: SpritePlayback,
   orientation: 1 | -1,
-  now: number,
 ): void {
   if (!playback.state) return;
   playback.orientation = orientation;
-  syncSprite(bank, playback, now);
 }
 
-/**
- * 按当前状态 / 朝向重新套用帧动画。
- * 帧图尚未解码完成时安全跳过，解码完成后再次调用即可补上动画。
- */
-export function syncSprite(
+export function currentFrameIndex(playback: SpritePlayback, now: number): number {
+  if (!playback.state || playback.frameCount <= 0) return 0;
+  return frameIndexAt(
+    now - playback.startedAt,
+    playback.frameCount,
+    playback.durationMs,
+    playback.looping,
+  );
+}
+
+export function currentCompiledFrame(
   bank: SpriteBank,
   playback: SpritePlayback,
   now: number,
-): void {
-  if (!playback.state) return;
-
-  const nextFrames =
+): CompiledFrame | null {
+  if (!playback.state) return null;
+  const set =
     playback.orientation === 1
       ? bank.frames[playback.state]
       : bank.mirrored[playback.state];
-  if (!nextFrames || nextFrames.length === 0) return;
-
-  if (playback.frames !== nextFrames) {
-    if (playback.frames.length > 0) {
-      clearFrameAnimation(playback.frames);
-    }
-    playback.frames = nextFrames;
-  }
-
-  applyFrameAnimation(
-    playback.frames,
-    `${bank.prefix}-${playback.state}`,
-    playback.durationMs,
-    playback.looping,
-    phaseDelay(playback, now),
-  );
+  if (!set || set.length === 0) return null;
+  const index = currentFrameIndex(playback, now);
+  return set[Math.min(index, set.length - 1)] ?? null;
 }

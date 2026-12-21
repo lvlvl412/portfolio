@@ -1,9 +1,9 @@
 /**
  * 交互回归校验：确保本次像素渲染改造没有影响任何既有交互。
  *
- * 覆盖：进图迎宾挥手 / 小蛇 2.5s 后钻出 / 走路与到达弹窗 / 广场回中心 /
- *       小蛇单蛇锁与回避 / Y 轴遮挡顺序 / 6 处地标热区 / 双模式切换 /
- *       走动与转身过程中的零闪白。
+ * 覆盖：进图迎宾挥手 / 150ms 悬停防抖 / 小蛇 2.5s 后钻出 / 走路与到达弹窗 /
+ *       广场回中心 / 小蛇单蛇锁与门口避障换侧 / Y 轴遮挡顺序 / 6 处地标热区 /
+ *       双模式切换 / 横竖屏重绘 / 走动过程中的零闪白 / 招牌高于 Actor canvas。
  *
  * 用法：npm run build && npx vite preview --port 4173
  *      node scripts/verify-map-behavior.mjs
@@ -50,6 +50,7 @@ async function state(page) {
       characterX: Number(character.dataset.x),
       characterY: Number(character.dataset.y),
       characterZ: Number(character.style.zIndex),
+      characterFrame: Number(character.dataset.frame),
       petState: pet.dataset.state,
       petSide: pet.dataset.side,
       petX: Number(pet.dataset.x),
@@ -58,6 +59,27 @@ async function state(page) {
       mapHidden: viewport.hidden,
       layoutMode: viewport.dataset.layoutMode,
     };
+  });
+}
+
+async function actorOpaqueCount(page) {
+  return page.evaluate(() => {
+    const canvas = document.querySelector('.map-actors-canvas');
+    const character = document.querySelector('.map-character');
+    if (!canvas || !character) return 0;
+    const canvasRect = canvas.getBoundingClientRect();
+    const charRect = character.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const sx = Math.max(0, Math.floor((charRect.left - canvasRect.left) * dpr));
+    const sy = Math.max(0, Math.floor((charRect.top - canvasRect.top) * dpr));
+    const sw = Math.max(1, Math.round(charRect.width * dpr));
+    const sh = Math.max(1, Math.round(charRect.height * dpr));
+    const data = canvas.getContext('2d').getImageData(sx, sy, sw, sh).data;
+    let opaque = 0;
+    for (let p = 3; p < data.length; p += 4) {
+      if (data[p] > 0) opaque += 1;
+    }
+    return opaque;
   });
 }
 
@@ -71,6 +93,7 @@ async function run() {
       const context = await browser.newContext({
         viewport: { width: viewport.width, height: viewport.height },
         deviceScaleFactor: viewport.dpr,
+        hasTouch: viewport.dpr > 1,
       });
       const page = await context.newPage();
       const errors = [];
@@ -92,7 +115,7 @@ async function run() {
         'animation=' + current.animation,
       );
 
-      // 2) 挥手（300ms 延迟 + 1040ms 时长）结束后，小蛇再等 2.5s 钻出
+      // 2) 挥手结束后，小蛇再等 2.5s 钻出
       await page.waitForTimeout(3500);
       current = await state(page);
       const petAppeared =
@@ -120,7 +143,7 @@ async function run() {
       );
       check(results, 'single-pet', petCount === 1, 'petNodes=' + petCount);
 
-      // 5) Y 轴遮挡：角色 / 小蛇的 z-index 跟随脚底 Y
+      // 5) Y 轴遮挡：脚底 Y 更大的一方热区层级更高，且绘制在 Actor canvas 上
       const zOrder = await page.evaluate(() => {
         const character = document.querySelector('.map-character');
         const pet = document.querySelector('.map-pet');
@@ -131,25 +154,64 @@ async function run() {
           petFeet: Number(pet.dataset.feetY),
         };
       });
+      const yOrderOk =
+        zOrder.characterFeet !== zOrder.petFeet
+          ? zOrder.characterFeet > zOrder.petFeet
+            ? zOrder.characterZ > zOrder.petZ
+            : zOrder.petZ > zOrder.characterZ
+          : true;
       check(
         results,
         'y-axis-order',
-        Math.abs(zOrder.characterZ - (10 + Math.round(zOrder.characterFeet))) <= 1 &&
-          Math.abs(zOrder.petZ - (10 + Math.round(zOrder.petFeet))) <= 1,
+        yOrderOk,
         'characterZ=' +
           zOrder.characterZ +
           ' petZ=' +
-          zOrder.petZ,
+          zOrder.petZ +
+          ' feet=' +
+          zOrder.characterFeet +
+          '/' +
+          zOrder.petFeet,
       );
 
-      // 6) 点击地标：角色走路 -> 到达后弹窗打开
+      // 6) 150ms 悬停防抖（仅桌面精细指针）
+      if (viewport.dpr === 1) {
+        await page.waitForTimeout(3200);
+        current = await state(page);
+        const box = await page.locator('.map-character').boundingBox();
+        if (box && current.animation === 'idle') {
+          await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+          await page.waitForTimeout(80);
+          const early = await state(page);
+          await page.waitForTimeout(120);
+          const late = await state(page);
+          check(
+            results,
+            'hover-dwell-150ms',
+            early.animation !== 'wave' && late.animation === 'wave',
+            'early=' + early.animation + ' late=' + late.animation,
+          );
+          await page.mouse.move(8, 8);
+          await page.waitForTimeout(1200);
+        } else {
+          check(
+            results,
+            'hover-dwell-150ms',
+            false,
+            'character box missing or animation=' + current.animation,
+          );
+        }
+      } else {
+        check(results, 'hover-dwell-150ms', true, 'skipped on coarse pointer');
+      }
+
+      // 7) 点击地标：角色走路 -> 到达后弹窗打开
       await page.click('.map-building--skills');
       await page.waitForTimeout(260);
       current = await state(page);
       const walking = current.animation === 'walk';
       check(results, 'walk-state', walking, 'animation=' + current.animation);
 
-      // 走路过程中小蛇退场（单蛇锁）
       const petDuringWalk = current.petState;
       check(
         results,
@@ -158,35 +220,22 @@ async function run() {
         'petState=' + petDuringWalk,
       );
 
-      // 7) 走路过程零闪白：任意时刻都必须恰好有一张帧图可见且已解码
+      // 8) 走路过程零闪白：Actor canvas 上角色像素始终存在
       let blank = 0;
       for (let i = 0; i < 8; i += 1) {
-        const visible = await page.evaluate(() => {
-          const frames = [...document.querySelectorAll('.map-character .map-sprite-frame')];
-          const shown = frames.filter(
-            (frame) => getComputedStyle(frame).visibility === 'visible',
-          );
-          return {
-            count: shown.length,
-            decoded: shown.every((frame) => frame.naturalWidth > 0),
-          };
-        });
-        if (visible.count !== 1 || !visible.decoded) blank += 1;
+        const opaque = await actorOpaqueCount(page);
+        if (opaque <= 0) blank += 1;
         await page.waitForTimeout(90);
       }
       check(results, 'walk-no-blank-frame', blank === 0, 'blankFrames=' + blank);
 
-      // 7b) 走路时帧号确实在推进（切帧动画真的在跑）
+      // 9) 走路时帧号确实在推进
       const seenFrames = new Set();
       for (let i = 0; i < 10; i += 1) {
-        const frame = await page.evaluate(() => {
-          const frames = [...document.querySelectorAll('.map-character .map-sprite-frame')];
-          const shown = frames.findIndex(
-            (node) => getComputedStyle(node).visibility === 'visible',
-          );
-          return shown;
-        });
-        if (frame >= 0) seenFrames.add(frame);
+        const frame = await page.evaluate(() =>
+          Number(document.querySelector('.map-character').dataset.frame),
+        );
+        if (Number.isFinite(frame)) seenFrames.add(frame);
         await page.waitForTimeout(70);
       }
       check(
@@ -196,7 +245,7 @@ async function run() {
         'distinctFrames=' + seenFrames.size,
       );
 
-      // 8) 到达后弹出对应分区内容
+      // 10) 到达后弹出对应分区内容
       await page.waitForTimeout(1600);
       current = await state(page);
       check(
@@ -211,11 +260,58 @@ async function run() {
       });
       check(results, 'panel-title', panelTitle.length > 0, 'title=' + panelTitle);
 
-      // 关闭弹窗
       await page.click('.cp-root button[aria-label], .cp-close, .cp-frame button');
       await page.waitForTimeout(400);
 
-      // 9) 6 处地标热区齐全
+      // 11) 门口避障：到达技能楼后小蛇重新出现，且落在角色左侧或右侧
+      await page.waitForTimeout(3200);
+      current = await state(page);
+      const petOffset = Math.abs(current.petX - current.characterX);
+      check(
+        results,
+        'pet-door-side',
+        (current.petState === 'emerging' || current.petState === 'idle') &&
+          (current.petSide === 'left' || current.petSide === 'right') &&
+          petOffset >= 8,
+        'petState=' +
+          current.petState +
+          ' side=' +
+          current.petSide +
+          ' dx=' +
+          petOffset,
+      );
+
+      // 12) 招牌层级高于 Actor canvas，且技能楼招牌可点中
+      const labelsOnTop = await page.evaluate(() => {
+        const actor = document.querySelector('.map-actors-canvas');
+        const labels = document.querySelector('.map-labels');
+        const skills = document.querySelector('.map-label--skills');
+        const actorZ = Number(getComputedStyle(actor).zIndex);
+        const labelsZ = Number(getComputedStyle(labels).zIndex);
+        const box = skills.getBoundingClientRect();
+        const hit = document.elementFromPoint(
+          box.left + box.width / 2,
+          box.top + box.height / 2,
+        );
+        return {
+          actorZ,
+          labelsZ,
+          hitLabel: Boolean(hit && (hit === skills || skills.contains(hit))),
+        };
+      });
+      check(
+        results,
+        'labels-above-actors',
+        labelsOnTop.labelsZ > labelsOnTop.actorZ && labelsOnTop.hitLabel,
+        'actorZ=' +
+          labelsOnTop.actorZ +
+          ' labelsZ=' +
+          labelsOnTop.labelsZ +
+          ' hitLabel=' +
+          labelsOnTop.hitLabel,
+      );
+
+      // 13) 6 处地标热区齐全
       const buildingCount = await page.evaluate(
         () => document.querySelectorAll('.map-building').length,
       );
@@ -232,7 +328,7 @@ async function run() {
         'count=' + buildingCount + ' ids=' + buildingIds.join(','),
       );
 
-      // 10) 广场按钮：回到中心
+      // 14) 广场按钮：回到中心
       const beforePlaza = await state(page);
       await page.click('.map-plaza');
       await page.waitForTimeout(1800);
@@ -244,7 +340,7 @@ async function run() {
         'x=' + current.characterX + ' (was ' + beforePlaza.characterX + ')',
       );
 
-      // 11) 双模式切换：切到文字版简历，再切回来
+      // 15) 双模式切换：切到文字版简历，再切回来
       await page.click('.tb-btn--mode');
       await page.waitForTimeout(400);
       current = await state(page);
@@ -264,7 +360,7 @@ async function run() {
         'mapHidden=' + current.mapHidden + ' mode=' + current.layoutMode,
       );
 
-      // 12) 小蛇重新出现（单蛇锁：切模式会重置，回来后重新钻出）
+      // 16) 小蛇重新出现
       await page.waitForTimeout(3200);
       current = await state(page);
       check(
@@ -272,6 +368,35 @@ async function run() {
         'pet-respawn',
         current.petState !== 'hidden',
         'petState=' + current.petState,
+      );
+
+      // 17) 横竖屏切换后地表 / 角色画布仍在，布局模式随之改变
+      const swapped =
+        viewport.width > viewport.height
+          ? { width: viewport.height, height: viewport.width }
+          : { width: viewport.height, height: viewport.width };
+      await page.setViewportSize(swapped);
+      await page.waitForTimeout(500);
+      const afterRotate = await page.evaluate(() => {
+        const viewportEl = document.querySelector('.map-viewport');
+        const ground = document.querySelector('.map-ground');
+        const actors = document.querySelector('.map-actors-canvas');
+        const character = document.querySelector('.map-character');
+        return {
+          layoutMode: viewportEl.dataset.layoutMode,
+          ground: Boolean(ground && ground.width > 0),
+          actors: Boolean(actors && actors.width > 0),
+          frame: character.dataset.frame,
+        };
+      });
+      const expectedMode = swapped.width > swapped.height ? 'landscape' : 'portrait';
+      check(
+        results,
+        'orientation-redraw',
+        afterRotate.layoutMode === expectedMode &&
+          afterRotate.ground &&
+          afterRotate.actors,
+        'mode=' + afterRotate.layoutMode + ' expected=' + expectedMode,
       );
 
       check(

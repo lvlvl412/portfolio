@@ -18,15 +18,16 @@ import {
   PET_FRAME_SIZE,
   PET_RETREAT_MS,
 } from './mapArt';
+import { createActorRenderer, type ActorDrawItem } from './mapActors';
 import { createGroundRenderer } from './mapGround';
 import {
   createSpriteBank,
   createSpritePlayback,
+  currentCompiledFrame,
+  currentFrameIndex,
   playSprite,
   reorientSprite,
-  syncSprite,
 } from './spriteBank';
-import { clearFrameAnimation } from './spriteAnimation';
 import {
   buildWalkableGrid,
   findShortestRoadPath,
@@ -160,11 +161,11 @@ export function createInteractiveMapView(
   const stageEl = el('div', 'map-stage');
   const labelsEl = el('div', 'map-labels');
 
-  // 静态地表（草地 / 土路 / 广场）由独立 canvas 承担：
-  // 它挂在 viewport 下而不是被 transform: scale() 的 stage 里，
+  // 静态地表与角色层都挂在 viewport 下，离开 transform: scale() 的 stage，
   // 内部像素直接对齐设备像素，WebKit 不需要二次插值。
   const ground = createGroundRenderer();
-  viewportEl.append(ground.element, stageEl, labelsEl);
+  const actors = createActorRenderer();
+  viewportEl.append(ground.element, stageEl, actors.element);
 
   const decorationsEl = el('div', 'map-decorations');
   decorationsEl.setAttribute('aria-hidden', 'true');
@@ -173,49 +174,48 @@ export function createInteractiveMapView(
   plazaBtn.type = 'button';
   plazaBtn.setAttribute('aria-label', mapUiText.plazaAriaLabel);
 
-  // Character DOM (3-state: idle / walk / wave)
+  // Character hit wrapper (visuals are drawn on the actor canvas)
   const characterEl = el('div', 'map-character');
   characterEl.setAttribute('aria-hidden', 'true');
   characterEl.dataset.animation = 'idle';
-  characterEl.style.setProperty('--character-frame', `${CHAR_FRAME_SIZE}px`);
 
-  // 逐帧 <img> 精灵组（普通 + 水平镜像），整棵子树不含任何 transform
-  const characterBank = createSpriteBank('character', CHARACTER_ART, CHAR_FRAME_SIZE);
+  const characterBank = createSpriteBank(CHARACTER_ART, CHAR_FRAME_SIZE);
   const characterPlayback = createSpritePlayback();
 
   const characterHitBtn = el('button', 'map-character-hit');
   characterHitBtn.type = 'button';
   characterHitBtn.tabIndex = -1;
   characterHitBtn.setAttribute('aria-hidden', 'true');
-  characterEl.append(characterBank.rightRoot, characterBank.leftRoot, characterHitBtn);
+  characterEl.append(characterHitBtn);
 
-  // Independent Python pet DOM (sibling of characterEl, never nested inside characterFlip)
+  // Independent Python pet hit wrapper (sibling of characterEl)
   const petEl = el('div', 'map-pet');
   petEl.setAttribute('aria-hidden', 'true');
   petEl.dataset.state = 'hidden';
-  petEl.style.setProperty('--pet-frame', `${PET_FRAME_SIZE}px`);
 
-  const petBank = createSpriteBank('pet', PET_ART, PET_FRAME_SIZE);
+  const petBank = createSpriteBank(PET_ART, PET_FRAME_SIZE);
   const petPlayback = createSpritePlayback();
 
   const petHitBtn = el('button', 'map-pet-hit');
   petHitBtn.type = 'button';
   petHitBtn.tabIndex = -1;
   petHitBtn.setAttribute('aria-hidden', 'true');
-  petEl.append(petBank.rightRoot, petBank.leftRoot, petHitBtn);
+  petEl.append(petHitBtn);
 
-  // 逐帧精灵在离屏 canvas 里切好并解码完成后才参与渲染，保证进图零闪白。
+  viewportEl.append(characterEl, petEl, labelsEl);
+
   const waveReady = characterBank.ready.then(() => true);
   const petAssetsReady = petBank.ready.then(() => true);
 
-  // 帧图解码完成后补一次播放，避免开场出现空白帧
   void characterBank.ready.then(() => {
     if (destroyed) return;
-    syncSprite(characterBank, characterPlayback, performance.now());
+    lastActorKey = '';
+    renderActors(performance.now());
   });
   void petBank.ready.then(() => {
     if (destroyed) return;
-    syncSprite(petBank, petPlayback, performance.now());
+    lastActorKey = '';
+    renderActors(performance.now());
   });
 
   const hoverPointerMedia = window.matchMedia('(hover: hover) and (pointer: fine)');
@@ -234,6 +234,9 @@ export function createInteractiveMapView(
   let walkState: WalkState | null = null;
   let rafId: number | null = null;
   let initRafId: number | null = null;
+  let actorRafId: number | null = null;
+  let lastActorKey = '';
+  let mapOverlay = { left: 0, top: 0, width: 0, height: 0, scaleX: 1, scaleY: 1 };
 
   // Wave interaction state
   let waveTimer: number | null = null;
@@ -263,57 +266,148 @@ export function createInteractiveMapView(
 
   function setCharacterAnimation(anim: CharacterAnimation): void {
     characterEl.dataset.animation = anim;
-    // 与原 CSS 行为一致：同名状态不重启动画（待机 / 招手循环不会被重置）
-    if (characterPlayback.state === anim && characterPlayback.frames.length > 0) {
+    // 与原行为一致：同名状态不重启动画（待机 / 招手循环不会被重置）
+    if (characterPlayback.state === anim && characterPlayback.frameCount > 0) {
       return;
     }
     const definition = CHARACTER_ART[anim];
     playSprite(
-      characterBank,
       characterPlayback,
       anim,
+      definition.frames,
       definition.durationMs,
       true,
       performance.now(),
     );
   }
 
+  function placeHitWrapper(
+    node: HTMLElement,
+    logicalLeft: number,
+    logicalTop: number,
+    logicalWidth: number,
+    logicalHeight: number,
+  ): void {
+    node.style.left = `${mapOverlay.left + logicalLeft * mapOverlay.scaleX}px`;
+    node.style.top = `${mapOverlay.top + logicalTop * mapOverlay.scaleY}px`;
+    node.style.width = `${logicalWidth * mapOverlay.scaleX}px`;
+    node.style.height = `${logicalHeight * mapOverlay.scaleY}px`;
+  }
+
+  function renderActors(now: number): void {
+    if (destroyed) return;
+
+    const charFeetY = getCharFeetY();
+    const charWorldX = charPos.x - CHAR_FRAME_SIZE / 2;
+    const charWorldY = charFeetY - CHAR_FRAME_SIZE;
+    const charFrame = currentFrameIndex(characterPlayback, now);
+    const petFrame = petState === 'hidden' ? -1 : currentFrameIndex(petPlayback, now);
+
+    const key = [
+      charPos.x,
+      charPos.y,
+      facing,
+      characterPlayback.state,
+      charFrame,
+      petState,
+      petPos.x,
+      petPos.y,
+      petFacing,
+      petFrame,
+      mapOverlay.width,
+      mapOverlay.height,
+      currentLayout.mode,
+    ].join('|');
+
+    if (key === lastActorKey) return;
+    lastActorKey = key;
+
+    const items: ActorDrawItem[] = [];
+    const characterFrame = currentCompiledFrame(characterBank, characterPlayback, now);
+    if (characterFrame) {
+      items.push({
+        worldX: charWorldX,
+        worldY: charWorldY,
+        feetY: charFeetY,
+        spans: characterFrame.spans,
+      });
+    }
+    if (petState !== 'hidden') {
+      const petFrameData = currentCompiledFrame(petBank, petPlayback, now);
+      if (petFrameData) {
+        items.push({
+          worldX: petPos.x - PET_FRAME_SIZE / 2,
+          worldY: petPos.y - PET_FRAME_SIZE,
+          feetY: petPos.y,
+          spans: petFrameData.spans,
+        });
+      }
+    }
+    actors.draw(currentLayout, items);
+    characterEl.dataset.frame = String(charFrame);
+    petEl.dataset.frame = String(Math.max(0, petFrame));
+  }
+
+  function syncHitZOrder(): void {
+    const charFeetY = getCharFeetY();
+    const petVisible = petState !== 'hidden';
+    // 热区必须低于招牌（z-index 20），角色 / 小蛇之间仍按脚底 Y 排序。
+    characterEl.style.zIndex = String(!petVisible || charFeetY >= petPos.y ? 6 : 5);
+    petEl.style.zIndex = String(petVisible && petPos.y > charFeetY ? 6 : 5);
+  }
+
   function renderCharacter(): void {
     const feetY = getCharFeetY();
     const left = charPos.x - CHAR_FRAME_SIZE / 2;
     const top = feetY - CHAR_FRAME_SIZE;
-    // 用 left / top 定位：transform 会让 WebKit 把角色提升成独立合成层，
-    // 该层不含父级缩放比例，合成时被双线性放大导致像素发虚。
-    characterEl.style.left = `${left}px`;
-    characterEl.style.top = `${top}px`;
-    characterEl.style.zIndex = String(10 + Math.round(feetY));
+    placeHitWrapper(characterEl, left, top, CHAR_FRAME_SIZE, CHAR_FRAME_SIZE);
+    syncHitZOrder();
     if (facing !== characterOrientation) {
       characterOrientation = facing;
-      reorientSprite(characterBank, characterPlayback, facing, performance.now());
+      reorientSprite(characterPlayback, facing);
     }
     characterEl.dataset.x = String(Math.round(charPos.x));
     characterEl.dataset.y = String(Math.round(charPos.y));
     characterEl.dataset.feetY = String(Math.round(feetY));
     characterEl.dataset.facing = facing === 1 ? 'right' : 'left';
+    renderActors(performance.now());
   }
 
   function renderPet(): void {
     const feetY = petPos.y;
     const left = petPos.x - PET_FRAME_SIZE / 2;
     const top = feetY - PET_FRAME_SIZE;
-    // 与角色一致：用 left / top 定位，避免合成层缩放模糊
-    petEl.style.left = `${left}px`;
-    petEl.style.top = `${top}px`;
-    petEl.style.zIndex = String(10 + Math.round(feetY));
+    placeHitWrapper(petEl, left, top, PET_FRAME_SIZE, PET_FRAME_SIZE);
+    syncHitZOrder();
     if (petFacing !== petOrientation) {
       petOrientation = petFacing;
-      reorientSprite(petBank, petPlayback, petFacing, performance.now());
+      reorientSprite(petPlayback, petFacing);
     }
     petEl.dataset.x = String(Math.round(petPos.x));
     petEl.dataset.y = String(Math.round(feetY));
     petEl.dataset.feetY = String(Math.round(feetY));
     petEl.dataset.facing = petFacing === 1 ? 'right' : 'left';
     petEl.dataset.side = petSide === 1 ? 'right' : 'left';
+    renderActors(performance.now());
+  }
+
+  function stopActorTicker(): void {
+    if (actorRafId !== null) {
+      window.cancelAnimationFrame(actorRafId);
+      actorRafId = null;
+    }
+  }
+
+  function tickActors(now: number): void {
+    actorRafId = null;
+    if (destroyed || viewportEl.hidden) return;
+    renderActors(now);
+    actorRafId = window.requestAnimationFrame(tickActors);
+  }
+
+  function startActorTicker(): void {
+    if (destroyed || viewportEl.hidden || actorRafId !== null) return;
+    actorRafId = window.requestAnimationFrame(tickActors);
   }
 
   function scorePetSide(side: FacingDir): number {
@@ -500,11 +594,11 @@ export function createInteractiveMapView(
     petEl.dataset.state = next;
 
     if (next === 'hidden') {
-      if (petPlayback.frames.length > 0) {
-        clearFrameAnimation(petPlayback.frames);
-        petPlayback.frames = [];
-      }
       petPlayback.state = null;
+      petPlayback.frameCount = 0;
+      lastActorKey = '';
+      syncHitZOrder();
+      renderActors(performance.now());
       return;
     }
 
@@ -512,13 +606,16 @@ export function createInteractiveMapView(
       next === 'emerging' ? 'emerge' : next === 'retreating' ? 'retreat' : 'idle';
     const definition = PET_ART[artState];
     playSprite(
-      petBank,
       petPlayback,
       artState,
+      definition.frames,
       definition.durationMs,
       artState === 'idle',
       performance.now(),
     );
+    lastActorKey = '';
+    syncHitZOrder();
+    renderActors(performance.now());
   }
 
   function resetPetImmediately(): void {
@@ -920,13 +1017,27 @@ export function createInteractiveMapView(
     labelsEl.style.width = `${renderedW}px`;
     labelsEl.style.height = `${renderedH}px`;
 
-    // 地表 canvas 与舞台使用同一套矩形，保证路面 / 广场与建筑、装饰严丝合缝
-    ground.update(currentLayout, {
+    mapOverlay = {
       left,
       top,
       width: renderedW,
       height: renderedH,
-    });
+      scaleX: renderedW / logicalW,
+      scaleY: renderedH / logicalH,
+    };
+
+    // 地表 / 角色 canvas 与舞台使用同一套矩形，保证路面与建筑、小人严丝合缝
+    const overlayRect = {
+      left,
+      top,
+      width: renderedW,
+      height: renderedH,
+    };
+    ground.update(currentLayout, overlayRect);
+    actors.update(currentLayout, overlayRect);
+    lastActorKey = '';
+    renderCharacter();
+    renderPet();
   }
 
   function rebuildSceneForLayout(layout: LayoutConfig): void {
@@ -995,8 +1106,6 @@ export function createInteractiveMapView(
       labelButtons.set(id, labelBtn);
     }
 
-    // Mount character and independent pet as siblings inside map-stage
-    stageEl.append(characterEl, petEl);
     applyPauseAttributes();
     updateScaleAndOverlay();
   }
@@ -1035,6 +1144,7 @@ export function createInteractiveMapView(
   renderCharacter();
   renderPet();
   setCharacterAnimation('idle');
+  startActorTicker();
 
   // Switching to text resume hides viewportEl: reset companion and idle cycle cleanly.
   const visibilityObserver = new MutationObserver(() => {
@@ -1046,6 +1156,9 @@ export function createInteractiveMapView(
       stopWave();
       resetPetImmediately();
       setCharacterAnimation('idle');
+      stopActorTicker();
+    } else {
+      startActorTicker();
     }
   });
   visibilityObserver.observe(viewportEl, { attributes: true, attributeFilter: ['hidden'] });
@@ -1112,6 +1225,7 @@ export function createInteractiveMapView(
       stopWalkAnimation();
       stopWave();
       resetPetImmediately();
+      stopActorTicker();
       visibilityObserver.disconnect();
       if (initRafId !== null) {
         window.cancelAnimationFrame(initRafId);
@@ -1125,6 +1239,7 @@ export function createInteractiveMapView(
       window.removeEventListener('resize', handleResize);
       window.visualViewport?.removeEventListener('resize', handleResize);
       ground.destroy();
+      actors.destroy();
       viewportEl.remove();
     },
   };

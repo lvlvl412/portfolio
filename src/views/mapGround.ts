@@ -3,13 +3,13 @@ import type { LayoutConfig } from '../data/types';
 /**
  * 静态地表（草地 / 土路 / 广场）渲染层。
  *
- * 背景：iOS Safari（WebKit）对 CSS `background-image` + `background-size` 的放大
- * 会退化成双线性插值，瓦片边缘发虚；同一张图用 <img> 渲染则保持锐利。
- * 因此地表改由一张独立的 <canvas> 承担：
- * - canvas 挂在 .map-viewport 下（不在被 transform: scale() 的 .map-stage 里），
- *   内部像素尺寸直接对齐设备像素，浏览器无需任何二次缩放；
- * - `ctx.imageSmoothingEnabled = false`，逐格最近邻绘制；
- * - 每条瓦片边界的设备坐标取整并首尾相接，不会出现 1px 裂隙。
+ * iOS Safari / WKWebView 对 `drawImage` / `createPattern` 放大 16×16 瓦片会走
+ * 双线性插值，草地与路面内部发虚。因此地表改为：
+ * - canvas 挂在 .map-viewport 下（不在 transform: scale() 的 .map-stage 里），
+ *   后备像素与 CSS 尺寸严格 1:1 对齐物理设备像素；
+ * - 贴图只在原生尺寸离屏 canvas 上读取一次像素，之后用纯整数最近邻映射
+ *   写入 ImageData，再 `putImageData`；
+ * - 路缘实心色带在 putImageData 之后按整数设备像素 `fill()`，零接缝。
  */
 
 /** 草地贴图边长（源图 64x64，覆盖 4x4 格）。 */
@@ -30,10 +30,11 @@ export interface GroundRect {
   height: number;
 }
 
-interface Texture {
-  image: HTMLImageElement;
+interface TileTexture {
   /** 源图边长（像素）。 */
   size: number;
+  /** 原生尺寸像素，按 Uint32 打包（小端 0xAABBGGRR）。 */
+  pixels: Uint32Array;
 }
 
 export interface GroundRenderer {
@@ -49,90 +50,72 @@ function assetUrl(file: string): string {
   return `${import.meta.env.BASE_URL}assets/pixel/${file}`;
 }
 
-function loadTexture(file: string, size: number): Promise<Texture> {
+function loadImage(file: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new Image();
-    image.onload = () => resolve({ image, size });
+    image.onload = () => resolve(image);
     image.onerror = () => reject(new Error(`Failed to load tile texture: ${file}`));
     image.src = assetUrl(file);
   });
 }
 
 /**
- * 以纹理左上角为锚点平铺填充一块矩形（与 CSS background-repeat 的对齐方式一致）。
- * 每条边界的设备坐标取整，且相邻条带共用边界，保证既不重叠也不留缝。
+ * 在原生尺寸离屏 canvas 上 1:1 读取贴图像素。
+ * 这里的 drawImage 只做原尺寸搬运，不会把瓦片放大到地表画布上。
  */
-function fillTexture(
-  context: CanvasRenderingContext2D,
-  texture: Texture,
-  rectX: number,
-  rectY: number,
-  rectWidth: number,
-  rectHeight: number,
-  scaleX: number,
-  scaleY: number,
-): void {
-  const textureWidth = texture.size * scaleX;
-  const textureHeight = texture.size * scaleY;
-
-  const left = Math.round(rectX);
-  const top = Math.round(rectY);
-  const right = Math.round(rectX + rectWidth);
-  const bottom = Math.round(rectY + rectHeight);
-
-  const columns = Math.max(1, Math.ceil((right - left) / textureWidth));
-  const rows = Math.max(1, Math.ceil((bottom - top) / textureHeight));
-
-  for (let row = 0; row < rows; row += 1) {
-    const bandTop = Math.round(top + row * textureHeight);
-    const bandBottom =
-      row === rows - 1
-        ? bottom
-        : Math.min(bottom, Math.round(top + (row + 1) * textureHeight));
-    // 平铺纹理：源图坐标按贴图尺寸取模，超出部分回到贴图起点
-    const sourceY = (row * texture.size) % texture.image.height;
-    const sourceHeight = Math.min(
-      (bandBottom - bandTop) / scaleY,
-      texture.image.height - sourceY,
-    );
-    if (sourceHeight <= 0) continue;
-
-    for (let column = 0; column < columns; column += 1) {
-      const bandLeft = Math.round(left + column * textureWidth);
-      const bandRight =
-        column === columns - 1
-          ? right
-          : Math.min(right, Math.round(left + (column + 1) * textureWidth));
-      // 平铺纹理：源图坐标按贴图尺寸取模，超出部分回到贴图起点
-      const sourceX = (column * texture.size) % texture.image.width;
-      const sourceWidth = Math.min(
-        (bandRight - bandLeft) / scaleX,
-        texture.image.width - sourceX,
-      );
-      if (sourceWidth <= 0) continue;
-
-      context.drawImage(
-        texture.image,
-        sourceX,
-        sourceY,
-        sourceWidth,
-        sourceHeight,
-        bandLeft,
-        bandTop,
-        bandRight - bandLeft,
-        bandBottom - bandTop,
-      );
-    }
+async function loadTexture(file: string, size: number): Promise<TileTexture> {
+  const image = await loadImage(file);
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context) {
+    throw new Error('2D canvas context is unavailable');
   }
+  context.imageSmoothingEnabled = false;
+  context.drawImage(image, 0, 0, size, size);
+  const imageData = context.getImageData(0, 0, size, size);
+  return {
+    size,
+    pixels: new Uint32Array(imageData.data.buffer.slice(0)),
+  };
+}
+
+function sampleTexture(texture: TileTexture, tileX: number, tileY: number): number {
+  const size = texture.size;
+  const tx = ((tileX % size) + size) % size;
+  const ty = ((tileY % size) + size) % size;
+  return texture.pixels[ty * size + tx];
+}
+
+function worldPixelInside(
+  worldX: number,
+  worldY: number,
+  gridX: number,
+  gridY: number,
+  gridWidth: number,
+  gridHeight: number,
+  tileSize: number,
+): boolean {
+  const left = gridX * tileSize;
+  const top = gridY * tileSize;
+  return (
+    worldX >= left &&
+    worldX < left + gridWidth * tileSize &&
+    worldY >= top &&
+    worldY < top + gridHeight * tileSize
+  );
 }
 
 export function createGroundRenderer(): GroundRenderer {
   const canvas = document.createElement('canvas');
   canvas.className = 'map-ground';
   canvas.setAttribute('aria-hidden', 'true');
+  canvas.dataset.paintMode = 'putImageData';
 
   const context = canvas.getContext('2d');
-  let textures: { grass: Texture; road: Texture; plaza: Texture } | null = null;
+  let textures: { grass: TileTexture; road: TileTexture; plaza: TileTexture } | null =
+    null;
   let pending: { layout: LayoutConfig; rect: GroundRect } | null = null;
   let destroyed = false;
 
@@ -141,8 +124,9 @@ export function createGroundRenderer(): GroundRenderer {
 
     const { layout, rect } = pending;
     const dpr = Math.max(1, window.devicePixelRatio || 1);
-    const logicalWidth = layout.gridWidth * layout.tileSize;
-    const logicalHeight = layout.gridHeight * layout.tileSize;
+    const tileSize = layout.tileSize;
+    const logicalWidth = layout.gridWidth * tileSize;
+    const logicalHeight = layout.gridHeight * tileSize;
 
     const backingWidth = Math.max(1, Math.round(rect.width * dpr));
     const backingHeight = Math.max(1, Math.round(rect.height * dpr));
@@ -150,78 +134,96 @@ export function createGroundRenderer(): GroundRenderer {
     if (canvas.width !== backingWidth) canvas.width = backingWidth;
     if (canvas.height !== backingHeight) canvas.height = backingHeight;
 
-    // CSS 尺寸与位置都对齐到整数设备像素，使 canvas 的设备矩形与内部像素 1:1 对应，
-    // 浏览器直接按设备像素贴图，既不模糊也不会错位。
+    // CSS 尺寸与位置都对齐到整数设备像素，使 canvas 的设备矩形与内部像素 1:1 对应。
     canvas.style.width = `${backingWidth / dpr}px`;
     canvas.style.height = `${backingHeight / dpr}px`;
     canvas.style.left = `${Math.round(rect.left * dpr) / dpr}px`;
     canvas.style.top = `${Math.round(rect.top * dpr) / dpr}px`;
 
     context.imageSmoothingEnabled = false;
-    context.clearRect(0, 0, backingWidth, backingHeight);
 
-    const scaleX = backingWidth / logicalWidth;
-    const scaleY = backingHeight / logicalHeight;
+    const imageData = context.createImageData(backingWidth, backingHeight);
+    const dest = new Uint32Array(imageData.data.buffer);
+    const grass = textures.grass;
+    const road = textures.road;
+    const plaza = textures.plaza;
+    const plazaRect = layout.plaza;
 
-    // 1) 草地铺满整张地图
-    fillTexture(
-      context,
-      textures.grass,
-      0,
-      0,
-      backingWidth,
-      backingHeight,
-      scaleX,
-      scaleY,
-    );
-
-    // 2) 土路
-    for (const road of layout.roads) {
-      fillTexture(
-        context,
-        textures.road,
-        road.gridX * layout.tileSize * scaleX,
-        road.gridY * layout.tileSize * scaleY,
-        road.gridWidth * layout.tileSize * scaleX,
-        road.gridHeight * layout.tileSize * scaleY,
-        scaleX,
-        scaleY,
+    for (let y = 0; y < backingHeight; y += 1) {
+      const worldY = Math.min(
+        logicalHeight - 1,
+        Math.floor((y * logicalHeight) / backingHeight),
       );
+      for (let x = 0; x < backingWidth; x += 1) {
+        const worldX = Math.min(
+          logicalWidth - 1,
+          Math.floor((x * logicalWidth) / backingWidth),
+        );
+
+        let pixel = sampleTexture(grass, worldX, worldY);
+
+        for (const roadRect of layout.roads) {
+          if (
+            worldPixelInside(
+              worldX,
+              worldY,
+              roadRect.gridX,
+              roadRect.gridY,
+              roadRect.gridWidth,
+              roadRect.gridHeight,
+              tileSize,
+            )
+          ) {
+            pixel = sampleTexture(
+              road,
+              worldX - roadRect.gridX * tileSize,
+              worldY - roadRect.gridY * tileSize,
+            );
+          }
+        }
+
+        if (
+          worldPixelInside(
+            worldX,
+            worldY,
+            plazaRect.gridX,
+            plazaRect.gridY,
+            plazaRect.gridWidth,
+            plazaRect.gridHeight,
+            tileSize,
+          )
+        ) {
+          pixel = sampleTexture(
+            plaza,
+            worldX - plazaRect.gridX * tileSize,
+            worldY - plazaRect.gridY * tileSize,
+          );
+        }
+
+        dest[y * backingWidth + x] = pixel;
+      }
     }
 
-    // 3) 广场
-    const plaza = layout.plaza;
-    fillTexture(
-      context,
-      textures.plaza,
-      plaza.gridX * layout.tileSize * scaleX,
-      plaza.gridY * layout.tileSize * scaleY,
-      plaza.gridWidth * layout.tileSize * scaleX,
-      plaza.gridHeight * layout.tileSize * scaleY,
-      scaleX,
-      scaleY,
-    );
+    context.putImageData(imageData, 0, 0);
 
-    // 4) 路缘描边（等价于原先 .map-road-curb 的 1px outline，画在道路外沿）
-    //    用整数边界的实心色带而不是抗锯齿描边，避免边缘出现插值色；
-    //    所有路段的色带合并成一条路径一次填充，路口重叠处不会被叠加两次半透明。
+    // 路缘描边：整数设备像素实心色带，一次填充，路口重叠处不会叠两次半透明。
+    const scaleX = backingWidth / logicalWidth;
+    const scaleY = backingHeight / logicalHeight;
     const curbWidth = Math.max(1, Math.round(scaleX));
     context.fillStyle = CURB_COLOR;
     context.beginPath();
-    for (const road of layout.roads) {
-      const left = Math.round(road.gridX * layout.tileSize * scaleX);
-      const top = Math.round(road.gridY * layout.tileSize * scaleY);
+    for (const roadRect of layout.roads) {
+      const left = Math.round(roadRect.gridX * tileSize * scaleX);
+      const top = Math.round(roadRect.gridY * tileSize * scaleY);
       const right = Math.round(
-        (road.gridX + road.gridWidth) * layout.tileSize * scaleX,
+        (roadRect.gridX + roadRect.gridWidth) * tileSize * scaleX,
       );
       const bottom = Math.round(
-        (road.gridY + road.gridHeight) * layout.tileSize * scaleY,
+        (roadRect.gridY + roadRect.gridHeight) * tileSize * scaleY,
       );
 
-      // 上 / 下
       context.rect(left, top - curbWidth, right - left, curbWidth);
       context.rect(left, bottom, right - left, curbWidth);
-      // 左 / 右
       context.rect(left - curbWidth, top, curbWidth, bottom - top);
       context.rect(right, top, curbWidth, bottom - top);
     }

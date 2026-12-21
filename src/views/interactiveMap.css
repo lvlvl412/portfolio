@@ -16,7 +16,9 @@
 }
 
 .map-viewport.is-paused .map-stage,
-.map-viewport.is-paused .map-labels {
+.map-viewport.is-paused .map-labels,
+.map-viewport.is-paused .map-character,
+.map-viewport.is-paused .map-pet {
   pointer-events: none;
 }
 
@@ -43,6 +45,23 @@
   transform-origin: top left;
   image-rendering: crisp-edges;
   image-rendering: pixelated;
+}
+
+/*
+ * 角色 / 小蛇画布：与地表同级，1:1 物理像素，不进入 stage 的 transform: scale()。
+ * 层级：地表 < 建筑装饰 < Actor canvas < 点击热区 < 地标招牌。
+ */
+.map-actors-canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 4;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
 }
 
 .map-plaza {
@@ -112,57 +131,27 @@
 }
 
 /*
- * 角色 / 小蛇：逐帧 <img> 精灵组。
- * 刻意不使用 transform（定位用 left/top，朝向用镜像帧组），
- * 避免 WebKit 把带 transform 的元素提升成独立合成层后丢失父级栅格比例。
+ * 角色 / 小蛇点击热区：视觉由 Actor canvas 绘制，这里只保留透明命中盒。
+ * 定位用 left/top/width/height，整棵子树不含 transform。
  */
 .map-character,
 .map-pet {
   position: absolute;
   left: 0;
   top: 0;
-  width: var(--character-frame, var(--pet-frame));
-  height: var(--character-frame, var(--pet-frame));
   pointer-events: none;
-}
-
-.map-pet {
-  width: var(--pet-frame);
-  height: var(--pet-frame);
 }
 
 .map-pet[data-state='hidden'] {
   visibility: hidden;
 }
 
-.map-sprite-set {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.map-sprite-frame {
-  position: absolute;
-  left: 0;
-  top: 0;
-  max-width: none;
-  visibility: hidden;
-  /* pixelated 必须放在最后，防止旧前缀覆盖它 */
-  image-rendering: crisp-edges;
-  image-rendering: pixelated;
-  pointer-events: none;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
-  -webkit-user-drag: none;
-}
-
 .map-character-hit {
   position: absolute;
-  left: 5px;
-  top: 6px;
-  width: 14px;
-  height: 18px;
+  left: 20.833333%;
+  top: 25%;
+  width: 58.333333%;
+  height: 75%;
   padding: 0;
   border: 0;
   background: transparent;
@@ -178,10 +167,10 @@
 
 .map-pet-hit {
   position: absolute;
-  left: 1px;
-  top: 5px;
-  width: 14px;
-  height: 11px;
+  left: 6.25%;
+  top: 31.25%;
+  width: 87.5%;
+  height: 68.75%;
   padding: 0;
   border: 0;
   background: transparent;
@@ -200,7 +189,8 @@
   cursor: default;
 }
 
-/* Native text label overlay: rendered outside transform: scale() for sharp CJK text */
+/* Native text label overlay: rendered outside transform: scale() for sharp CJK text.
+   Must sit above the actor canvas so walking characters never cover landmark titles. */
 .map-labels {
   position: absolute;
   z-index: 20;
